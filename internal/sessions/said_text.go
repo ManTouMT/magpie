@@ -89,6 +89,7 @@ func SaidText(found SaidFound, needle string, how TextHow) string {
 type ReadAsk struct {
 	Find     string
 	From     int
+	FromSet  bool // From was explicitly given, even when it is zero
 	MaxChars int
 	Whole    bool
 }
@@ -97,7 +98,7 @@ type ReadAsk struct {
 // at: From when asked, else a few before the first that says Find.
 func readAsked(s Session, ask ReadAsk) (Transcript, int, error) {
 	from := max(ask.From, 0)
-	if needle := NeedleOf(ask.Find); needle != "" && from == 0 {
+	if needle := NeedleOf(ask.Find); needle != "" && from == 0 && !ask.FromSet {
 		tr, err := transcriptAt(s, needle, ask.Whole)
 		if err != nil {
 			return tr, 0, err

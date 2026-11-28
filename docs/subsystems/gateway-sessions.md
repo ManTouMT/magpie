@@ -790,6 +790,8 @@ session's last turns couldn't be seen (usrname1833 on Discord). A gateway
 session's cut is turns the gateway didn't keep, with nothing after to
 read: it keeps the line and gets no button. `SessionText` (`magpie sessions
 show`, the sessions MCP's `read_session`) reads from `from` the same way;
+an explicit offset takes precedence over `find`, including offset 0.
+When the offset is omitted (or null in MCP), `find` still selects the start;
 it used to read the cut start again, so its "go on from" past the cut never
 reached the end. The Markdown export reads the whole file and was never
 cut. Verification: `TestTranscriptAfterReadsTheRest`,
