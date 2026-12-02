@@ -74,7 +74,7 @@ func keyAllows(r *http.Request, p provider.Provider) func(model string) bool {
 func keyListHolds(r *http.Request) (access.Identity, bool) {
 	who := access.Caller(r.Context())
 	who.Spent = nil
-	if !who.Restricted() {
+	if !who.KeyHeld() {
 		return who, false
 	}
 	if chose, _ := r.Context().Value(magpieChoseKey{}).(bool); chose {

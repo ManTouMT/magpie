@@ -82,7 +82,7 @@ func (s *quotaScope) card(id, user string) bool {
 	if !s.provider(id) {
 		return false
 	}
-	if len(s.who.Accounts) == 0 {
+	if len(s.who.Accounts) == 0 || s.who.AgentOnly() {
 		return true
 	}
 	refs, ok := s.refs[id]

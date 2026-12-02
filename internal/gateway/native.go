@@ -80,7 +80,7 @@ func nativeArkPath(method, path string) bool {
 // nativeHeld says who is held to something the native route can't hold
 // it to: models, accounts, or a spend limit, its own or its issuer's.
 func nativeHeld(who access.Identity) bool {
-	if who.Restricted() || who.Limit != nil || len(who.More) > 0 {
+	if who.KeyHeld() || who.Limit != nil || len(who.More) > 0 {
 		return true
 	}
 	return who.Issuer != nil && nativeHeld(*who.Issuer)

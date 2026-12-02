@@ -193,7 +193,7 @@ func (s *Server) keyLimit(w http.ResponseWriter, r *http.Request) {
 		if len(who.Models) > 0 && !who.AccountModels {
 			heldTo = append(heldTo, "models")
 		}
-		if len(who.Accounts) > 0 {
+		if len(who.Accounts) > 0 && !who.AgentOnly() {
 			heldTo = append(heldTo, "accounts")
 		}
 		out["heldTo"], out["quotas"] = heldTo, who.Quotas

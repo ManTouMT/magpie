@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -371,5 +372,137 @@ func TestOwnAccountOnPicksMagpiesKey(t *testing.T) {
 	p, _ = provider.Find("relay")
 	if q, ok := ownAccountOn(*p); ok {
 		t.Fatalf("off: on %s", q.Key)
+	}
+}
+
+// Accounts by agent pins which account serves an agent's requests, but it
+// must not turn an unrestricted gateway key into a held key on /v1/magpie/*,
+// /v1/models, or /v1/magpie/native/*, nor add "accounts" to a budget-only
+// key's heldTo list or narrow its quota cards.
+func TestAgentAccountsDoNotHoldGatewayKey(t *testing.T) {
+	agentRelay(t)
+	if err := provider.SetAgentAccount("relay", "claude", provider.KeyID("sk-B")); err != nil {
+		t.Fatal(err)
+	}
+	was := usage.PluginAgents
+	usage.PluginAgents = func() []usage.Known {
+		return []usage.Known{{ID: "claude", Names: []string{"claude"}, UA: []string{"claude-cli"}}}
+	}
+	t.Cleanup(func() { usage.PluginAgents = was })
+
+	keys, secrets := newCaller(t, "Owner", "Budget", "Accounts")
+	if _, err := access.Update("limit-key", access.Change{
+		Key:   keys[1].ID,
+		Limit: &access.Limit{Period: "day", Tokens: 1_000_000},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := access.Update("accounts-key", access.Change{
+		Key:      keys[2].ID,
+		Accounts: []string{"relay/" + provider.KeyID("sk-B")},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	h := New().Handler()
+	req := func(method, path, secret, ua, body string) *httptest.ResponseRecorder {
+		var rbody io.Reader
+		if body != "" {
+			rbody = strings.NewReader(body)
+		}
+		r := httptest.NewRequest(method, path, rbody)
+		r.RemoteAddr = "127.0.0.1:5000"
+		r.Header.Set("Authorization", "Bearer "+secret)
+		if ua != "" {
+			r.Header.Set("User-Agent", ua)
+		}
+		if body != "" {
+			r.Header.Set("Content-Type", "application/json")
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+
+	const claudeUA = "claude-cli/2.1.316 (external, cli)"
+
+	// 1. Unrestricted gateway key + claude UA: full access, not 403 gateway_key_held.
+	for _, path := range []string{"/v1/magpie/quotas", "/v1/magpie/usage", "/v1/magpie/statusline"} {
+		w := req("GET", path, secrets[0], claudeUA, "")
+		if w.Code != http.StatusOK {
+			t.Errorf("unrestricted key + claude UA: GET %s = %d %s, want 200", path, w.Code, w.Body.String())
+		}
+	}
+	w := req("GET", "/v1/magpie/limit", secrets[0], claudeUA, "")
+	var lim map[string]any
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &lim) != nil {
+		t.Fatalf("unrestricted key /limit: %d %s", w.Code, w.Body.String())
+	}
+	if full, _ := lim["full"].(bool); !full {
+		t.Errorf("unrestricted key + claude UA /limit missing full=true: %s", w.Body.String())
+	}
+	if _, hasHeld := lim["heldTo"]; hasHeld {
+		t.Errorf("unrestricted key + claude UA /limit unexpectedly has heldTo: %s", w.Body.String())
+	}
+
+	// nativeHeld (used by /v1/magpie/native/* and hubVisitor) does not treat
+	// an agent-only identity as a held key.
+	rHub := httptest.NewRequest("POST", "/mcp", nil)
+	rHub.RemoteAddr = "192.168.1.9:5000"
+	rHub = rHub.WithContext(access.WithIdentity(rHub.Context(), access.Identity{KeyID: keys[0].ID}.HeldToAgent("claude", []string{"relay/" + provider.KeyID("sk-B")})))
+	if v := hubVisitor(rHub); v.Held {
+		t.Errorf("hubVisitor reported Held=true for an unrestricted key with agentOnly identity")
+	}
+
+	// keyListHolds does not treat an agent-only identity as a held key.
+	rList := httptest.NewRequest("GET", "/v1/models", nil)
+	rList = rList.WithContext(access.WithIdentity(heldCtx(t, "claude"), access.Caller(heldCtx(t, "claude"))))
+	if _, held := keyListHolds(rList); held {
+		t.Errorf("keyListHolds reported held=true for an agent-only identity")
+	}
+
+	// 2. Budget-only key + claude UA: heldTo is ["budget"] only, not ["budget", "accounts"].
+	w = req("GET", "/v1/magpie/limit", secrets[1], claudeUA, "")
+	lim = nil
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &lim) != nil {
+		t.Fatalf("budget key /limit: %d %s", w.Code, w.Body.String())
+	}
+	heldTo, _ := lim["heldTo"].([]any)
+	if len(heldTo) != 1 || heldTo[0] != "budget" {
+		t.Errorf("budget-only key + claude UA /limit heldTo = %v, want [budget] (%s)", heldTo, w.Body.String())
+	}
+
+	// Budget-only key with Quotas=true: agentOnly must not hide relay's other key cards.
+	p, err := provider.Find("relay")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Keys = []provider.KeyAccount{{Key: "sk-A", Name: "KeyA"}, {Key: "sk-B", Name: "KeyB"}}
+	if err := provider.Save(*p); err != nil {
+		t.Fatal(err)
+	}
+	agentBudgetWho := access.Identity{
+		KeyID:  keys[1].ID,
+		Limit:  &access.Limit{Period: "day", Tokens: 1_000_000},
+		Quotas: true,
+	}.HeldToAgent("claude", []string{"relay/" + provider.KeyID("sk-B")})
+	qs := newQuotaScope(agentBudgetWho, provider.Catalog())
+	if !qs.card("relay", "KeyA") {
+		t.Errorf("budget-only key with Quotas=true + agentOnly hid KeyA's card")
+	}
+
+	// 3. Genuinely accounts-held key + claude UA stays held (403 on quotas, heldTo includes "accounts").
+	w = req("GET", "/v1/magpie/quotas", secrets[2], claudeUA, "")
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), provider.KeyHeldCode) {
+		t.Errorf("accounts-held key + claude UA /quotas = %d %s, want 403 %s", w.Code, w.Body.String(), provider.KeyHeldCode)
+	}
+	w = req("GET", "/v1/magpie/limit", secrets[2], claudeUA, "")
+	lim = nil
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &lim) != nil {
+		t.Fatalf("accounts-held key /limit: %d %s", w.Code, w.Body.String())
+	}
+	heldTo, _ = lim["heldTo"].([]any)
+	if len(heldTo) != 1 || heldTo[0] != "accounts" {
+		t.Errorf("accounts-held key + claude UA /limit heldTo = %v, want [accounts] (%s)", heldTo, w.Body.String())
 	}
 }
