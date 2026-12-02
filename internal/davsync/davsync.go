@@ -1371,6 +1371,12 @@ func changed(part string, keys bool) time.Time {
 func bring(b backup.Bundle, part string, own map[string]bool) error {
 	switch part {
 	case "providers":
+		// the proxies first: a provider's choice of one is checked against them
+		if b.Proxies != nil {
+			if err := settings.RestoreProxies(*b.Proxies, b.Keys || (b.ProvidersKeys != nil && *b.ProvidersKeys)); err != nil {
+				return err
+			}
+		}
 		for name, data := range b.Icons {
 			if f := provider.IconFile(name); f != "" && len(data) <= provider.MaxIcon {
 				if _, err := os.Stat(f); err != nil {
