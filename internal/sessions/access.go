@@ -190,6 +190,55 @@ func SetReads(all *bool, agents map[string]bool) error {
 	return nil
 }
 
+// SetReadsAll records a bulk all-agents choice (CLI `sessions read on|off all`):
+// every agent already saved in SessionReads.Agents and every agent in agents
+// is set to on, and All is set to on for agents found later. Kept is cleared
+// when turning on and left unchanged when turning off, so a bulk off is not
+// marked as individual "Keep off" choices.
+func SetReadsAll(on bool, agents map[string]bool) error {
+	err := settings.SetSessionReads(func(cur *settings.SessionReads) *settings.SessionReads {
+		r := &settings.SessionReads{Asked: true, All: on}
+		if cur != nil {
+			for a := range cur.Agents {
+				if r.Agents == nil {
+					r.Agents = map[string]bool{}
+				}
+				r.Agents[a] = on
+			}
+			for a := range cur.Kept {
+				if on {
+					continue
+				}
+				if r.Kept == nil {
+					r.Kept = map[string]bool{}
+				}
+				r.Kept[a] = true
+			}
+		}
+		for a, v := range agents {
+			if r.Agents == nil {
+				r.Agents = map[string]bool{}
+			}
+			r.Agents[a] = v
+			if v {
+				delete(r.Kept, a)
+			}
+		}
+		if len(r.Kept) == 0 {
+			r.Kept = nil
+		}
+		return r
+	})
+	if err != nil {
+		return err
+	}
+	settled.Lock()
+	settled.r, settled.done = nil, false
+	settled.Unlock()
+	Reset()
+	return nil
+}
+
 // allowed is fs without the files of agents magpie may not read.
 func allowed(fs []file) []file {
 	r := currentReads()

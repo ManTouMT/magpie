@@ -106,7 +106,11 @@ func sessionReadsTo(w io.Writer, args []string) error {
 		}
 		agents[a] = on
 	}
-	if err := sessions.SetReads(all, agents); err != nil {
+	if all != nil {
+		if err := sessions.SetReadsAll(*all, agents); err != nil {
+			return err
+		}
+	} else if err := sessions.SetReads(nil, agents); err != nil {
 		return err
 	}
 	return sessionReadsTo(w, nil)
