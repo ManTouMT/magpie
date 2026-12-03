@@ -7,6 +7,7 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
+	"github.com/yetone/magpie/internal/edit"
 	"github.com/yetone/magpie/internal/filememo"
 )
 
@@ -28,7 +29,7 @@ func (a *Agent) integrationOnly(p string) bool {
 
 func kimiHooksOnly(b []byte) (bool, error) {
 	var cfg map[string][]map[string]any
-	if err := toml.Unmarshal(b, &cfg); err != nil {
+	if err := toml.Unmarshal(edit.TrimBOM(b), &cfg); err != nil {
 		return false, err
 	}
 	hooks := cfg["hooks"]

@@ -196,7 +196,7 @@ func grokHadIn(path string) (grokHad, error) {
 		Model   map[string]map[string]any `toml:"model"`
 		Session map[string]any            `toml:"session"`
 	}
-	if err := toml.Unmarshal(b, &doc); err != nil {
+	if err := toml.Unmarshal(edit.TrimBOM(b), &doc); err != nil {
 		return had, err
 	}
 	_, had.sessionPercent = doc.Session["auto_compact_threshold_percent"]

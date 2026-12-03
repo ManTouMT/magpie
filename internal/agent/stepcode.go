@@ -68,6 +68,7 @@ func readStepcodeTOML(path string) (stepcodeTOML, error) {
 		}
 		return out, err
 	}
+	b = edit.TrimBOM(b)
 	if len(bytes.TrimSpace(b)) == 0 {
 		return out, nil
 	}

@@ -130,7 +130,7 @@ func vibeRead(path string) (vibeConf, error) {
 	if err != nil {
 		return c, err
 	}
-	if err := toml.Unmarshal(b, &c); err != nil {
+	if err := toml.Unmarshal(edit.TrimBOM(b), &c); err != nil {
 		return c, fmt.Errorf("Vibe's %s isn't TOML magpie can read; it was left as it is: %w", path, err)
 	}
 	return c, nil

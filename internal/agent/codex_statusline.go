@@ -103,7 +103,7 @@ func codexStatusParse(raw []byte) codexStatusState {
 			Provider any `toml:"status_line_provider"`
 		} `toml:"tui"`
 	}
-	if err := toml.Unmarshal(raw, &doc); err != nil {
+	if err := toml.Unmarshal(edit.TrimBOM(raw), &doc); err != nil {
 		return codexStatusState{}
 	}
 	s := codexStatusState{readable: true}

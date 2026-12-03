@@ -237,7 +237,7 @@ func penguinIn(at place) *Agent {
 				return nil
 			}
 			var now map[string]any
-			if toml.Unmarshal(raw, &now) != nil || len(now) > 0 {
+			if toml.Unmarshal(edit.TrimBOM(raw), &now) != nil || len(now) > 0 {
 				return nil
 			}
 			if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {

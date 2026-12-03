@@ -10,6 +10,7 @@ import (
 	"github.com/pelletier/go-toml/v2"
 	"github.com/pelletier/go-toml/v2/unstable"
 
+	"github.com/yetone/magpie/internal/edit"
 	"github.com/yetone/magpie/internal/filememo"
 )
 
@@ -76,7 +77,7 @@ func (a *Agent) syncedOnly(p string) bool {
 // tomlWhole parses a whole TOML document, for its errors.
 func tomlWhole(b []byte) (struct{}, error) {
 	var m map[string]any
-	return struct{}{}, toml.Unmarshal(b, &m)
+	return struct{}{}, toml.Unmarshal(edit.TrimBOM(b), &m)
 }
 
 // topKeys parses a TOML or JSON object's top-level keys.
