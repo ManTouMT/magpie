@@ -5400,12 +5400,40 @@ magpie.plugin("library", (ctx) => {
     return out;
   }
 
+  // Strip trailing commas outside JSON string literals so regexes or args
+  // containing ",]" / ",}" are preserved verbatim.
+  function stripTrailingCommas(text) {
+    let out = "", inStr = false, esc = false;
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (inStr) {
+        out += ch;
+        if (esc) esc = false;
+        else if (ch === "\\") esc = true;
+        else if (ch === '"') inStr = false;
+        continue;
+      }
+      if (ch === '"') { inStr = true; out += ch; continue; }
+      if (ch === ",") {
+        let j = i + 1;
+        while (j < text.length && /\s/.test(text[j])) j++;
+        if (j === text.length || text[j] === "}" || text[j] === "]") continue;
+      }
+      out += ch;
+    }
+    return out;
+  }
+
   // The servers in JSON the user pasted: a README's {"mcpServers": {...}},
   // one server's entry, or VS Code's {"servers": {...}}.
   function serversIn(text) {
     let v;
-    try { v = JSON.parse(text.trim().replace(/,\s*([}\]])/g, "$1")); } catch {
-      try { v = JSON.parse("{" + text.trim().replace(/,\s*$/, "") + "}"); } catch { return null; }
+    const raw = text.trim();
+    try { v = JSON.parse(raw); } catch {
+      const cleaned = stripTrailingCommas(raw);
+      try { v = JSON.parse(cleaned); } catch {
+        try { v = JSON.parse("{" + cleaned + "}"); } catch { return null; }
+      }
     }
     if (!v || typeof v !== "object") return null;
     const map = v.mcpServers || v.servers || v.mcp || v.context_servers || null;

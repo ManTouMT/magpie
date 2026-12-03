@@ -90,9 +90,31 @@ window.envOf = function envOf(text) {
   const put = (k, v) => { if (typeof v === "string" && v.trim() && !(k in vars)) vars[k] = v.trim(); };
   const body = pasteClean(text);
   // JSON whole, or a piece of one: "env": {…} or its lines, a comma after the last
+  const stripTrailing = (s) => {
+    let out = "", inStr = false, esc = false;
+    for (let i = 0; i < s.length; i++) {
+      const ch = s[i];
+      if (inStr) {
+        out += ch;
+        if (esc) esc = false;
+        else if (ch === "\\") esc = true;
+        else if (ch === '"') inStr = false;
+        continue;
+      }
+      if (ch === '"') { inStr = true; out += ch; continue; }
+      if (ch === ",") {
+        let j = i + 1;
+        while (j < s.length && /\s/.test(s[j])) j++;
+        if (j === s.length || s[j] === "}" || s[j] === "]") continue;
+      }
+      out += ch;
+    }
+    return out;
+  };
   let json = null;
   for (const b of [body, "{" + body + "}"]) {
-    try { json = JSON.parse(b.replace(/,\s*([}\]])/g, "$1").replace(/,\s*$/, "")); break; } catch {}
+    try { json = JSON.parse(b); break; } catch {}
+    try { json = JSON.parse(stripTrailing(b)); break; } catch {}
   }
   const walk = (o, depth) => {
     if (!o || typeof o !== "object" || depth > 3) return;
