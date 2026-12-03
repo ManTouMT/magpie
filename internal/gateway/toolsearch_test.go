@@ -256,3 +256,62 @@ func TestSearchTidySplit(t *testing.T) {
 		}
 	}
 }
+
+// Tool-search summaries must list custom (freeform) tools as well as functions,
+// matching what the gateway actually loads and offers to the model.
+func TestToolSearchSummaryIncludesCustomTools(t *testing.T) {
+	customOnly := `{"model":"m",` + searchTools + `,"input":[
+		{"type":"message","role":"user","content":[{"type":"input_text","text":"edit"}]},
+		{"type":"tool_search_call","call_id":"s1","execution":"client","arguments":{"query":"edit"}},
+		{"type":"tool_search_output","call_id":"s1","status":"completed","execution":"client","tools":[
+			{"type":"custom","name":"edit_text","description":"Edit text","defer_loading":true}]}]}`
+
+	r, err := parseResponses([]byte(customOnly))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gotText string
+	for _, m := range r.Messages {
+		for _, p := range m.Parts {
+			if p.Kind == ToolResult && p.CallID == "s1" {
+				gotText = p.Text
+			}
+		}
+	}
+	if gotText != "These tools are now available to call: edit_text" {
+		t.Fatalf("parseResponses summary = %q, want edit_text", gotText)
+	}
+
+	out, ok := searchAsFunction([]byte(customOnly))
+	if !ok {
+		t.Fatal("searchAsFunction did not rewrite custom-only search")
+	}
+	var q struct {
+		Input []struct {
+			Type   string `json:"type"`
+			CallID string `json:"call_id"`
+			Output string `json:"output"`
+		} `json:"input"`
+	}
+	if err := json.Unmarshal(out, &q); err != nil {
+		t.Fatal(err)
+	}
+	if len(q.Input) < 3 || q.Input[2].Output != "These tools are now available to call: edit_text" {
+		t.Fatalf("searchAsFunction summary = %+v", q.Input)
+	}
+
+	// Mixed namespace: both function and custom tools must appear.
+	mixed := []rTool{{
+		Type: "namespace", Name: "mcp__edit",
+		Tools: []rTool{
+			{Type: "function", Name: "lookup"},
+			{Type: "custom", Name: "edit_text"},
+		},
+	}}
+	if got := searchFound(mixed); got != "These tools are now available to call: mcp__edit__lookup, mcp__edit__edit_text" {
+		t.Fatalf("mixed namespace summary = %q", got)
+	}
+	if got := searchFound(nil); got != "No tools matched the search." {
+		t.Fatalf("empty summary = %q", got)
+	}
+}
