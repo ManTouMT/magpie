@@ -1078,6 +1078,7 @@ function usageSum(groups) {
     for (const [k, v] of Object.entries(g)) {
       if (typeof v === "number") s[k] = (s[k] || 0) + v;
       else if (k === "own" && v) s.own = add(s.own || {}, v);
+      else if (k === "rates" && v && typeof ledRatesPlus === "function") s.rates = ledRatesPlus(s.rates, v);
     }
     return s;
   };
