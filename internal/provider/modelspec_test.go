@@ -226,3 +226,58 @@ func TestModelSpecWinsOverTheListAndASync(t *testing.T) {
 	list(200000) // fetched again: the vendor says another window
 	check("after the list is fetched again", 200000)
 }
+
+// Resetting a removed provider's spec must clear the literal stored key rather
+// than resolving to a live provider whose display name matches the removed ID.
+func TestResetModelSpecPrefersStoredKeyOverDisplayName(t *testing.T) {
+	limitsHome(t)
+	if err := Save(Provider{ID: "retired", Name: "Old", Chat: "http://127.0.0.1:1/v1", Key: "k1", Models: []string{"sample"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Save(Provider{ID: "current", Name: "retired", Chat: "http://127.0.0.1:2/v1", Key: "k2", Models: []string{"sample"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetModelSpec("retired/sample", SpecChange{Output: new(1234)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetModelSpec("current/sample", SpecChange{Context: new(131072), Output: new(5678)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Delete("retired"); err != nil {
+		t.Fatal(err)
+	}
+
+	gone, err := ResetModelSpec("retired/sample")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(gone, []string{"output"}) {
+		t.Fatalf("reset retired/sample took away %v, want [output]", gone)
+	}
+	s := settings.Load()
+	if _, ok := s.ModelOutputs["retired/sample"]; ok {
+		t.Errorf("retired/sample still present in ModelOutputs: %v", s.ModelOutputs)
+	}
+	if got := s.ModelOutputs["current/sample"]; got != 5678 {
+		t.Errorf("current/sample output = %d, want 5678", got)
+	}
+	cur, err := Find("current")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cur.Contexts["sample"]; got != 131072 {
+		t.Errorf("current/sample context = %d, want 131072", got)
+	}
+
+	// Once the retired key is gone, resetting by display name still resets the live provider.
+	gone, err = ResetModelSpec("retired/sample")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(gone, []string{"context", "output"}) {
+		t.Fatalf("reset by display name took away %v, want [context output]", gone)
+	}
+	if got := settings.Load().ModelOutputs["current/sample"]; got != 0 {
+		t.Errorf("current/sample output after display-name reset = %d, want 0", got)
+	}
+}

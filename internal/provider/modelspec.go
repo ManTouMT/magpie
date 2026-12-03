@@ -341,12 +341,14 @@ func ResetModelSpec(ref string) ([]string, error) {
 	if !ok || pid == "" || model == "" {
 		return nil, fmt.Errorf("name a model as provider/model, not %q", ref)
 	}
+	s := settings.Load()
+	literal := pid + "/" + model
+	hasLiteral := hasModelSpecKey(s, literal)
 	var p *Provider
-	if found, err := Find(pid); err == nil {
+	if found, err := Find(pid); err == nil && (found.ID == pid || !hasLiteral) {
 		p, pid = found, found.ID
 	}
 	key := pid + "/" + model
-	s := settings.Load()
 	var gone []string
 	if _, ok := s.ModelOutputs[key]; ok {
 		delete(s.ModelOutputs, key)
@@ -378,6 +380,19 @@ func ResetModelSpec(ref string) ([]string, error) {
 		}
 	}
 	return gone, touchedIf(len(gone) > 0, nil)
+}
+
+func hasModelSpecKey(s settings.Settings, key string) bool {
+	if _, ok := s.ModelOutputs[key]; ok {
+		return true
+	}
+	if _, ok := s.ModelImages[key]; ok {
+		return true
+	}
+	if _, ok := s.ModelEfforts[key]; ok {
+		return true
+	}
+	return s.ModelReasonless[key] || len(s.ModelEffortOverrides[key]) > 0
 }
 
 // SpecPart is one part of a model's spec as it is in force: its value and
