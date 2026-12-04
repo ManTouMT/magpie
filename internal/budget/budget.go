@@ -996,19 +996,35 @@ func windowsOf(keyID string, all []*access.Limit, allStarts, allResets []time.Ti
 	return ls, starts, resets, shares, ss
 }
 
-// priceOf is the input price per token of model when it names its
-// provider ("provider/model").
+// priceOf is the input price per token of model, whether qualified
+// ("provider/model") or bare (resolved via servedAs, taking the highest
+// candidate price so a spend cap does not hold $0 for bare model names).
 func priceOf(model string) (float64, bool) {
-	p, m, ok := strings.Cut(model, "/")
-	if !ok || p == "" || m == "" {
-		return 0, false
+	s := settings.Load()
+	now := time.Now()
+	lookup := func(ref string) (float64, bool) {
+		p, m, ok := strings.Cut(ref, "/")
+		if !ok || p == "" || m == "" {
+			return 0, false
+		}
+		pr, ok := provider.EffectivePriceIn(s, p, m)
+		if !ok {
+			return 0, false
+		}
+		// the call is made now, at this hour's price (Price.In)
+		return pr.In(now).Input / 1e6, true
 	}
-	pr, ok := provider.EffectivePriceIn(settings.Load(), p, m)
-	if !ok {
-		return 0, false
+	if price, ok := lookup(model); ok {
+		return price, true
 	}
-	// the call is made now, at this hour's price (Price.In)
-	return pr.In(time.Now()).Input / 1e6, true
+	var best float64
+	found := false
+	for _, ref := range servedAs(model) {
+		if price, ok := lookup(ref); ok && (!found || price > best) {
+			best, found = price, true
+		}
+	}
+	return best, found
 }
 
 // ModelOf is the model a JSON request body names, "" for none.

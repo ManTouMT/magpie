@@ -245,3 +245,59 @@ func TestCostReservationIncludesCacheReads(t *testing.T) {
 		}
 	})
 }
+
+// A spend-capped gateway key must price a bare model name (e.g. "m1" or
+// "claude-sonnet-4-6" as Claude Code sends) rather than holding $0 while a
+// concurrent burst blows through the cap.
+func TestReserveHoldsCostOfBareModel(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
+	catalog.Reset()
+	t.Cleanup(catalog.Reset)
+
+	in, zero := 1000.0, 0.0 // $1000 / 1M input tokens -> 100k est tokens = $100 > $1 cap
+	if err := settings.Save(settings.Settings{ModelPrices: map[string]settings.ModelPrice{
+		"relay/m1": {Input: &in, Output: &zero, CacheRead: &zero, CacheWrite: &zero},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := provider.Save(provider.Provider{
+		ID: "relay", Name: "Relay", Key: "k", Chat: "http://127.0.0.1:1/v1", Models: []string{"m1"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	lim := &access.Limit{Period: "day", Cost: 1.0}
+	who := access.Identity{KeyID: "k-bare-cap", KeyName: "BareCap", Limit: lim}
+
+	// First 400 KB request (~100k tokens -> ~$100 estimated) is admitted and holds >= $1.
+	rel1, refused := Reserve(who, 400_000, "m1", now)
+	if refused != nil {
+		t.Fatalf("first bare-model call refused: %v", refused)
+	}
+	defer rel1()
+
+	// Concurrent second call on the same bare model must be refused while rel1 is in flight.
+	if rel2, refused := Reserve(who, 400_000, "m1", now); refused == nil {
+		rel2()
+		st := Of(access.Key{ID: who.KeyID, Name: who.KeyName, Limit: lim}, now)
+		t.Fatalf("second concurrent bare-model call was not refused (ReservedCost=%.4f, cap=$1.00)", st.ReservedCost)
+	}
+
+	// Small requests that fit well under the cap must still be admitted concurrently.
+	smallWho := access.Identity{KeyID: "k-bare-small", KeyName: "BareSmall", Limit: &access.Limit{Period: "day", Cost: 1.0}}
+	r1, ref1 := Reserve(smallWho, 400, "m1", now) // ~100 tokens -> $0.10
+	if ref1 != nil {
+		t.Fatalf("first small bare-model call refused: %v", ref1)
+	}
+	defer r1()
+	r2, ref2 := Reserve(smallWho, 400, "m1", now)
+	if ref2 != nil {
+		t.Fatalf("second small bare-model call refused: %v", ref2)
+	}
+	defer r2()
+}
