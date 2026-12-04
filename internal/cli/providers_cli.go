@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"maps"
 	"math"
@@ -630,13 +631,17 @@ func providerCmd(args []string) error {
 		return nil
 	case "key":
 		if len(rest) != 2 {
-			return fmt.Errorf("magpie provider key <id> <key>")
+			return fmt.Errorf("magpie provider key <id> <key | ->")
+		}
+		key, err := keyArg(rest[1], "magpie provider key <id> <key | ->")
+		if err != nil {
+			return err
 		}
 		p, err := provider.Find(rest[0])
 		if err != nil {
 			return err
 		}
-		p.Key = rest[1]
+		p.Key = key
 		if err := provider.Save(*p); err != nil {
 			return err
 		}
@@ -945,12 +950,19 @@ func addProvider(rest []string) error {
 	if pr, err := provider.FromPreset(strings.ToLower(rest[0])); err == nil {
 		p = pr
 		if len(rest) > 1 && !strings.Contains(rest[1], "=") {
-			p.Key = rest[1]
+			key, err := keyArg(rest[1], fmt.Sprintf("magpie provider add %s <key | ->", rest[0]))
+			if err != nil {
+				return err
+			}
+			p.Key = key
 			rest = rest[2:]
 		} else {
 			rest = rest[1:]
 		}
 	} else {
+		if strings.HasPrefix(rest[0], "-") {
+			return fmt.Errorf("magpie provider add <preset> <key>   or   magpie provider add <name> k=v…\n\n%s", providerUsage)
+		}
 		p = provider.Provider{Name: rest[0]}
 		rest = rest[1:]
 	}
@@ -968,6 +980,27 @@ func addProvider(rest []string) error {
 		return err
 	}
 	return announce(id)
+}
+
+// keyArg resolves a CLI key argument: "-" or "--stdin" reads one key from
+// stdin, and any other leading-"-" flag is rejected with usage.
+func keyArg(v, usage string) (string, error) {
+	if v == "-" || v == "--stdin" {
+		b, err := io.ReadAll(io.LimitReader(os.Stdin, 4096))
+		if err != nil {
+			return "", err
+		}
+		s := strings.TrimSpace(string(b))
+		if s == "" {
+			return "", fmt.Errorf("no key came on stdin")
+		}
+		return s, nil
+	}
+	// a flag is never a key (--help, --bogus)
+	if strings.HasPrefix(v, "-") {
+		return "", fmt.Errorf("%s", usage)
+	}
+	return v, nil
 }
 
 // saveNew saves a provider the user just added, then asks the vendor for

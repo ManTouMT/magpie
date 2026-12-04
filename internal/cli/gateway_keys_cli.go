@@ -192,6 +192,9 @@ func gatewayKeysTo(out io.Writer, args []string) error {
 		in.Secret = own
 	}
 	if action == "add" {
+		if strings.HasPrefix(args[1], "-") {
+			return fmt.Errorf("usage: magpie gateway-key add <name> [--key <value> | --key -] [--read-only]")
+		}
 		in = access.Change{Name: args[1], Secret: own, ReadOnly: readOnly}
 	}
 	secret, err := access.Update(action+"-key", in)

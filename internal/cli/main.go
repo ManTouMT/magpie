@@ -1164,7 +1164,7 @@ func profiles(args []string) error {
 		}
 		return nil
 	case "save":
-		if len(args) < 2 {
+		if len(args) != 2 || strings.HasPrefix(args[1], "-") {
 			return fmt.Errorf("usage: magpie save <name>")
 		}
 		p, err := profile.Snapshot()
