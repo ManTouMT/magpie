@@ -9502,10 +9502,12 @@ function routingPage(part) {
       gComm.more = !!r.more;
       gComm.page = page;
       gComm.err = "";
+      gComm.errPage = null;
       gComm.at = Date.now();
     } catch (e) {
       if (gComm.busy !== ask) return;
       gComm.err = e.message;
+      gComm.errPage = page;
     }
     gComm.busy = null;
     renderGallery();
@@ -9550,7 +9552,8 @@ function routingPage(part) {
     galHead.append(galSort());
     const parts = [];
     const none = (s) => el("div", "note rt-gal-none", s);
-    if (gComm.err && !gComm.list) parts.push(none(t("Couldn't reach usemagpie.ai: {error}", { error: gComm.err })));
+    const firstErr = !!(gComm.err && (gComm.errPage === 0 || !gComm.list));
+    if (firstErr) parts.push(none(t("Couldn't reach usemagpie.ai: {error}", { error: gComm.err })));
     else if (!gComm.list) parts.push(galSkeleton());
     else if (!gComm.list.length) parts.push(none(t(gComm.q ? "No shared group matches" : "No group is shared yet")));
     else {
@@ -9563,7 +9566,7 @@ function routingPage(part) {
       parts.push(galCards);
     }
     const later = !!gComm.busy?.page;
-    if (gComm.list?.length && gComm.more) {
+    if (!firstErr && gComm.list?.length && gComm.more) {
       if (gComm.err && !later) parts.push(none(t("Couldn't reach usemagpie.ai: {error}", { error: gComm.err })));
       galMore.textContent = later ? t("Loading…") : t("Load more");
       galMore.classList.toggle("busy", later);
