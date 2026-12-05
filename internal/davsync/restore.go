@@ -292,6 +292,14 @@ func Undo() ([]string, error) {
 			if err := bring(kept, p, nil); err != nil {
 				return fmt.Errorf("bringing back the %s: %w", p, err)
 			}
+			// bring calls MirrorGroupOrder, which intentionally leaves an
+			// existing order intact when a remote backup omits GroupOrder.
+			// For Undo, an empty GroupOrder means the device had default order.
+			if p == "providers" && len(kept.GroupOrder) == 0 {
+				if err := provider.ResetGroupOrder(); err != nil {
+					return fmt.Errorf("clearing group order: %w", err)
+				}
+			}
 			back = append(back, p)
 		}
 		st.Undo, st.Notice = "", nil

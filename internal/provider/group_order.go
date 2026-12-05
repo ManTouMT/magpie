@@ -93,3 +93,18 @@ func MirrorGroupOrder(order []string) error {
 	f.GroupOrder = out
 	return store(f)
 }
+
+// ResetGroupOrder clears any saved manual routing-group order, returning to
+// the default order. Used by davsync Undo when the pre-restore snapshot had
+// no explicit groupOrder.
+func ResetGroupOrder() error {
+	f, err := read()
+	if err != nil {
+		return err
+	}
+	if len(f.GroupOrder) == 0 {
+		return nil
+	}
+	f.GroupOrder = nil
+	return store(f)
+}
