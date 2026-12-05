@@ -691,7 +691,7 @@ function costHead(c, note, title, models) {
     s.classList.add("pick");
     s.setAttribute("role", "button");
     s.tabIndex = 0;
-    unpricedPick(s, models);
+    unpricedPick(s, models, true);
     s.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); s.click(); } };
   }
   cost.append(s);
@@ -1591,10 +1591,12 @@ async function setModelPrice(model) {
 // first: one opens its price, more a list of them to pick from, each to
 // Set price… The same model from two providers is one: its price is set
 // from any provider, by the id after its last "/", as the bars' is.
-function unpricedPick(b, models) {
+// keepFull is true for Overview callers whose models already carry the model's
+// own ID without a provider prefix (so namespaces like "org/model" stay intact).
+function unpricedPick(b, models, keepFull = false) {
   const byId = new Map();
   for (const m of models) {
-    const id = m.model.slice(m.model.lastIndexOf("/") + 1);
+    const id = keepFull ? m.model : m.model.slice(m.model.lastIndexOf("/") + 1);
     if (id) byId.set(id, (byId.get(id) || 0) + (m.n || 0));
   }
   const list = [...byId].sort((x, y) => y[1] - x[1]);
