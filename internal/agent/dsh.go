@@ -2038,10 +2038,14 @@ func dshPutProviders(providers *yaml.Node, on bool, models []catalog.Model, gw s
 		byRoute[dshRouteOf(m)] = append(byRoute[dshRouteOf(m)], m)
 	}
 	kinds := dshRouteKinds(models)
-	// a route of the other way of writing them goes: by provider's
-	// when Provider before model names is turned off, magpie's by
-	// protocol when it is turned on
+	// Capture every existing magpie route before removing stale grouping keys
+	// so dshOutputsKept still finds hand-edited maxTokens when toggling
+	// "Provider before model names" moves a model between route keys.
+	var prev []*yaml.Node
 	for _, k := range dshRouteKeys(providers) {
+		if n := yamlKey(providers, k); n != nil {
+			prev = append(prev, n)
+		}
 		if !slices.ContainsFunc(kinds, func(o dshKind) bool { return o.key == k }) {
 			yamlDelKey(providers, k)
 		}
@@ -2066,11 +2070,11 @@ func dshPutProviders(providers *yaml.Node, on bool, models []catalog.Model, gw s
 		}
 		routes = append(routes, routeOf{k.key, dshKindConfig(k, ms, api, gw), yamlKey(providers, k.key)})
 	}
-	cfgs, curs := make([]*dshPiRoute, len(routes)), make([]*yaml.Node, len(routes))
+	cfgs := make([]*dshPiRoute, len(routes))
 	for i := range routes {
-		cfgs[i], curs[i] = &routes[i].cfg, routes[i].cur
+		cfgs[i] = &routes[i].cfg
 	}
-	dshOutputsKept(cfgs, curs, gw)
+	dshOutputsKept(cfgs, prev, gw)
 	for _, r := range routes {
 		var route yaml.Node
 		cfg, cur := r.cfg, r.cur
