@@ -189,3 +189,34 @@ func TestUnreadableGroupHistoryLeftAlone(t *testing.T) {
 		t.Fatal("an unreadable history read as empty")
 	}
 }
+
+func TestRestoreGroupClearsRedactAndKeys(t *testing.T) {
+	historySandbox(t)
+	g := Group{ID: "mask", Name: "Mask", Members: []string{"a/x"}, Note: "v1"}
+	if err := SaveGroup(g); err != nil {
+		t.Fatal(err)
+	}
+	g.Note = "v2"
+	g.Redact = RedactOn
+	g.Keys = []string{"gw-key-1"}
+	if err := SaveGroup(g); err != nil {
+		t.Fatal(err)
+	}
+	if err := RestoreGroup("mask", 1); err != nil {
+		t.Fatal(err)
+	}
+	got, _, ok := FindGroup("group/mask")
+	if !ok {
+		t.Fatal("restored group missing")
+	}
+	if got.Note != "v1" || got.Redact != "" || len(got.Keys) != 0 {
+		t.Fatalf("restored group = note:%q redact:%q keys:%v, want note:\"v1\" redact:\"\" keys:[]", got.Note, got.Redact, got.Keys)
+	}
+	vs, err := GroupHistory("mask")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(vs) != 3 || vs[2].Kind != "restored" || vs[2].From != 1 {
+		t.Fatalf("history = %+v", vs)
+	}
+}

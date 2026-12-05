@@ -275,6 +275,15 @@ func RestoreGroup(id string, v int) error {
 	}
 	g := cloneGroup(vs[i].Group)
 	g.ID = id
+	// SaveGroup treats Redact == "" and Keys == nil as "caller omitted them,
+	// keep current values"; RestoreGroup knows the full target snapshot, so
+	// pass explicit clearing sentinels when the restored version had neither.
+	if g.Redact == "" {
+		g.Redact = RedactFollow
+	}
+	if g.Keys == nil {
+		g.Keys = []string{}
+	}
 	for _, cur := range load().Groups {
 		if cur.ID == id && !cur.Hidden && slices.Contains(g.Members, cur.Pick) {
 			g.Pick = cur.Pick
