@@ -765,7 +765,7 @@ function keyCards(list) {
       || (!p.user && of.length === 1 && list.filter((x) => x.provider === p.provider && plan(x)).length === 1 ? of[0] : null);
     if (!b || b.error || b.asOf || gone.has(b)) continue;
     gone.add(b);
-    merged.set(p, { ...p, balance: b.balance, balanceParts: b.balanceParts, balanceSplit: b.balanceSplit, balanceTrend: b.balanceTrend, balanceCard: trayCardID(b) });
+    merged.set(p, { ...p, balance: b.balance, balanceParts: b.balanceParts, balanceSplit: b.balanceSplit, balanceTrend: b.balanceTrend, balanceCard: trayCardID(b), balanceHideKey: cardHideKey(b) });
   }
   return (gone.size ? list.filter((q) => !gone.has(q)).map((q) => merged.get(q) || q) : list).map((q) => withoutRepeat(q));
 }
@@ -1655,10 +1655,17 @@ let quotaHidOpen = false; // the hidden cards listed under their line
 let usagePeek = ""; // a card a menu bar cell asked for, shown though hidden
 new MutationObserver(() => { if ($("#view-usage").hidden) usagePeek = ""; }).observe($("#view-usage"), { attributes: true, attributeFilter: ["hidden"] });
 const cardHideKind = (q) => q.spend ? "spend" : (q.balance || q.repeats) && !q.windows?.length && !q.plan ? "balance" : "plan";
-const cardHideKey = (q) => trayCardID(q) + "|" + cardHideKind(q);
+// Use the stable key fingerprint (q.key) for multi-key cards so renaming a
+// key keeps it hidden and duplicate display names do not share one entry.
+const cardHideID = (q) => q.key ? q.provider + "|" + q.key : trayCardID(q);
+const cardHideKey = (q) => cardHideID(q) + "|" + cardHideKind(q);
+const cardLegacyHideKey = (q) => q.key && q.user && q.key !== q.user ? trayCardID(q) + "|" + cardHideKind(q) : "";
+const cardHideKeySet = (q) => { const k = cardHideKey(q), leg = cardLegacyHideKey(q); return leg ? [k, leg] : [k]; };
+const isCardHidden = (q, hid) => cardHideKeySet(q).some((k) => hid.has(k));
 // the keys a card as drawn stands for: a plan's card carrying its key's
 // balance (keyCards) hides both
-const cardHideKeys = (q) => [cardHideKey(q), ...(q.balanceCard ? [q.balanceCard + "|balance"] : [])];
+const cardHideKeys = (q) => [cardHideKey(q), ...(q.balanceHideKey ? [q.balanceHideKey] : q.balanceCard ? [q.balanceCard + "|balance"] : [])];
+const cardUnhideKeys = (q) => [...new Set([...cardHideKeySet(q), ...(q.balanceHideKey ? [q.balanceHideKey] : []), ...(q.balanceCard ? [q.balanceCard + "|balance"] : [])])];
 const hiddenCards = () => new Set(state.settings?.usageCardsHidden || []);
 const cardPeeked = (q) => !!usagePeek && (trayCardID(q) === usagePeek || q.provider === usagePeek);
 // spendCards: a card for each provider the period's calls went to that
@@ -1701,7 +1708,7 @@ function redrawSpendCards() {
 function overviewCards(list) {
   const hid = hiddenCards();
   list = sharedBalances(list.filter((q) => !modelsAllOff(q)));
-  list = hid.size ? list.filter((q) => !hid.has(cardHideKey(q)) || cardPeeked(q)) : list;
+  list = hid.size ? list.filter((q) => !isCardHidden(q, hid) || cardPeeked(q)) : list;
   return list.map(withoutHiddenRows);
 }
 // A provider's cards can be shown inside another's on the Overview
@@ -1953,14 +1960,14 @@ function quotaCardMenu(target, card, subs, from) {
   const one = of.length === 1 && of[0];
   // a card shown though hidden, a menu bar cell having asked for it
   // (usagePeek): its way back, not Hide again
-  const hid = hiddenCards(), peeked = of.flatMap(cardHideKeys).filter((k) => hid.has(k));
+  const hid = hiddenCards(), peeked = of.flatMap(cardUnhideKeys).filter((k) => hid.has(k));
   const others = hiddenQuotas().length + hiddenRowList().length;
   const rows = peeked.length ? [] : quotaRowMenuItems(card, target, of);
   openRowMenu(anchor, [
     ...(peeked.length ? [{ name: "Show in Overview", icon: EYE, run: () => hideQuotaCards(peeked, false) }]
       : [{ name: who && subs.length > 1 ? "Hide this account from Overview" : "Hide from Overview", icon: EYE_OFF, run: () => hideQuotaCards((one?.made ? one.bound.flat() : of).flatMap(cardHideKeys), true) }]),
     // a plan's card showing its key's balance: the balance alone
-    ...(one?.balanceCard && !peeked.length ? [{ name: "Hide its balance from Overview", icon: EYE_OFF, run: () => hideQuotaCards([one.balanceCard + "|balance"], true) }] : []),
+    ...(one?.balanceCard && !peeked.length ? [{ name: "Hide its balance from Overview", icon: EYE_OFF, run: () => hideQuotaCards([one.balanceHideKey || (one.balanceCard + "|balance")], true) }] : []),
     ...rows,
     // a card shown inside another's, or the ones shown inside this one
     // their way back (boundCards)
@@ -1987,7 +1994,7 @@ function keysMore(provider, n) {
 // hiddenQuotas: the cards the Overview leaves out, those the line lists
 function hiddenQuotas() {
   const hid = hiddenCards();
-  return quotas && hid.size ? sharedBalances(withSpendCards(quotas)).filter((q) => hid.has(cardHideKey(q)) && !cardPeeked(q)) : [];
+  return quotas && hid.size ? sharedBalances(withSpendCards(quotas)).filter((q) => isCardHidden(q, hid) && !cardPeeked(q)) : [];
 }
 // renderQuotaHid: the line under the cards saying how many are hidden,
 // opening them, each with Unhide, and Show all
@@ -2007,7 +2014,7 @@ function renderQuotaHid() {
   }
   all.textContent = t("Show all");
   all.hidden = !quotaHidOpen || hidden.length < 2;
-  all.onclick = () => { if (cards.length) hideQuotaCards(cards.map(cardHideKey), false); if (rowList.length) hideQuotaRows(rowList.map((r) => r.key), false); };
+  all.onclick = () => { if (cards.length) hideQuotaCards(cards.flatMap(cardUnhideKeys), false); if (rowList.length) hideQuotaRows(rowList.map((r) => r.key), false); };
   line.replaceChildren(el("span", "", t("{n} hidden", { n: hidden.length })), svg(CHEV, 11, 1.6));
   line.title = t("Hidden from the Overview only: they are still used and counted. Click to see them.");
   line.setAttribute("aria-expanded", String(quotaHidOpen));
@@ -2023,7 +2030,7 @@ function renderQuotaHid() {
     who.append(el("div", "name", quotaName(q)), el("div", "sub", [quotaShown(q).text, t({ balance: "Balance", spend: "Cost" }[cardHideKind(q)] || "Plan")].filter(Boolean).join(" · ")));
     const b = el("button", "text us-unhide", t("Unhide"));
     b.type = "button";
-    b.onclick = (e) => { e.stopPropagation(); hideQuotaCards([cardHideKey(q)], false); };
+    b.onclick = (e) => { e.stopPropagation(); hideQuotaCards(cardUnhideKeys(q), false); };
     r.append(who, b);
     hl.append(r);
   }
@@ -6385,8 +6392,8 @@ function panelPageCut(list, peek = () => false, hidden = new Set()) {
   list = sharedBalances((list || []).filter((q) => !modelsAllOff(q))).filter((q) => q.balance || q.error || q.windows?.length);
   // only what this page hid: a vendor left with no card for another reason
   // isn't, as Show could bring nothing back (FakeshadowzZ on X)
-  const gone = (p) => list.some((q) => q.provider === p) && list.every((q) => q.provider !== p || cardHideKeys(q).every((k) => hid.has(k)));
-  const kept = list.filter((q) => !hid.has(cardHideKey(q)) || peek(q));
+  const gone = (p) => list.some((q) => q.provider === p) && list.every((q) => q.provider !== p || (isCardHidden(q, hid) && (!q.balanceCard || hid.has(q.balanceHideKey || (q.balanceCard + "|balance")) || hid.has(q.balanceCard + "|balance"))));
+  const kept = list.filter((q) => !isCardHidden(q, hid) || peek(q));
   // a row hidden first: a balance it repeated is the card's to tell then
   const cards = byUsageOrder(keyCards(kept.map(withoutHiddenRows))).sort(remoteLast);
   const peeked = (p) => list.some((q) => q.provider === p && peek(q));

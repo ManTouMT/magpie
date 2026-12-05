@@ -30,8 +30,19 @@ func ShownQuotas(qs []SubscriptionQuota, s settings.Settings) []SubscriptionQuot
 }
 
 // QuotaCardHidden is whether the Overview hides q's card.
+// Matches the canonical key (stable q.Key when present) and, for settings
+// saved before key-ID hiding, the legacy display-name key.
 func QuotaCardHidden(q SubscriptionQuota, s settings.Settings) bool {
-	return len(s.UsageCardsHidden) > 0 && slices.Contains(s.UsageCardsHidden, QuotaHideKey(q))
+	if len(s.UsageCardsHidden) == 0 {
+		return false
+	}
+	if slices.Contains(s.UsageCardsHidden, QuotaHideKey(q)) {
+		return true
+	}
+	if legacy := quotaLegacyHideKey(q); legacy != "" && slices.Contains(s.UsageCardsHidden, legacy) {
+		return true
+	}
+	return false
 }
 
 // QuotaRowsShown is q less the rows the Overview hides, by provider and the
@@ -51,15 +62,29 @@ func QuotaRowsShown(q SubscriptionQuota, s settings.Settings) SubscriptionQuota 
 }
 
 // QuotaHideKey is how the app keeps a hidden card (cardHideKey in
-// page.js): its tray card id, then "|balance" for a balance alone, else
+// page.js): provider plus stable key fingerprint (q.Key) when it is a
+// multi-key card, else q.User, then "|balance" for a balance alone, else
 // "|plan".
 func QuotaHideKey(q SubscriptionQuota) string {
 	id := q.Provider
-	if q.User != "" {
+	if q.Key != "" {
+		id += "|" + q.Key
+	} else if q.User != "" {
 		id += "|" + q.User
 	}
-	if q.Balance != "" && len(q.Windows) == 0 && q.Plan == "" {
-		return id + "|balance"
+	return id + quotaHideKind(q)
+}
+
+func quotaLegacyHideKey(q SubscriptionQuota) string {
+	if q.Key == "" || q.User == "" || q.User == q.Key {
+		return ""
 	}
-	return id + "|plan"
+	return q.Provider + "|" + q.User + quotaHideKind(q)
+}
+
+func quotaHideKind(q SubscriptionQuota) string {
+	if q.Balance != "" && len(q.Windows) == 0 && q.Plan == "" {
+		return "|balance"
+	}
+	return "|plan"
 }
