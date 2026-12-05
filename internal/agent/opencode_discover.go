@@ -260,8 +260,22 @@ func (f ocFile) modelsLeft(key string, kept, pure any, moved bool) error {
 			}
 			continue
 		}
+		// Keep user-edited fields from the on-disk entry (e.g. custom name,
+		// package, limit.context) while still honoring outputsKept's resolved
+		// limit.output from keptBy so a catalog output change isn't mistaken
+		// for a manual override.
 		if k, ok := keptBy[p.k]; ok {
-			cur = k
+			if cm, ok := cur.(map[string]any); ok {
+				if km, ok := k.(map[string]any); ok {
+					if cl, ok := cm["limit"].(map[string]any); ok {
+						if kl, ok := km["limit"].(map[string]any); ok {
+							if outVal, has := kl["output"]; has {
+								cl["output"] = outVal
+							}
+						}
+					}
+				}
+			}
 		}
 		d, keep := jsonDelta(cur, base)
 		if !keep {
