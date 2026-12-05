@@ -11061,7 +11061,7 @@ var samplingFields = []string{"temperature", "top_p"}
 // value's refusal ("Unsupported value: 'temperature' does not support 0")
 // is not one.
 func refusedSampling(status int, msg, body []byte) []string {
-	return refusedFields(status, msg, body, samplingFields)
+	return refusedFieldsWithValue(status, msg, body, samplingFields, false)
 }
 
 // samplingFieldRefused is the name a model's refusal of a sampling field
@@ -11087,6 +11087,10 @@ func (s *Server) samplingTurnedAway(providerID, model string) []string {
 // refusedFields lists those of fields that body carries and the upstream
 // explicitly rejects as unsupported.
 func refusedFields(status int, msg, body []byte, fields []string) []string {
+	return refusedFieldsWithValue(status, msg, body, fields, true)
+}
+
+func refusedFieldsWithValue(status int, msg, body []byte, fields []string, matchValue bool) []string {
 	if !badRequest(status) {
 		return nil
 	}
@@ -11103,7 +11107,7 @@ func refusedFields(status int, msg, body []byte, fields []string) []string {
 		if _, ok := m[f]; !ok {
 			continue
 		}
-		if unsupportedOptionalField(fault, f) {
+		if unsupportedOptionalFieldWithValue(fault, f, matchValue) {
 			out = append(out, f)
 		}
 	}
@@ -11138,6 +11142,10 @@ var valueRejectedForField = lazyre.New("(?i)['\"\\x60][^'\"\\x60]{0,64}['\"\\x60
 var unsupportedFieldList = lazyre.New("(?i)\\b(?:does not support (?:this|these) (?:request )?(?:field|fields|parameter|parameters|property|properties|argument|arguments)|unsupported parameter(?:s|\\(s\\)))\\s*:\\s*((?:['\"\\x60][a-z_]+['\"\\x60]|[a-z_]+)(?:\\s*,\\s*(?:['\"\\x60][a-z_]+['\"\\x60]|[a-z_]+))*)(?:\\s|$|[.;](?:\\s|$))")
 
 func unsupportedOptionalField(fault any, field string) bool {
+	return unsupportedOptionalFieldWithValue(fault, field, true)
+}
+
+func unsupportedOptionalFieldWithValue(fault any, field string, matchValue bool) bool {
 	switch v := fault.(type) {
 	case string:
 		// A proxy can embed the vendor's JSON error in prose. Prefer its
@@ -11157,7 +11165,7 @@ func unsupportedOptionalField(fault any, field string) bool {
 				continue
 			}
 			if hasOptionalErrorObject(inner) {
-				return unsupportedOptionalField(inner, field)
+				return unsupportedOptionalFieldWithValue(inner, field, matchValue)
 			}
 			// [400] can be a status prefix. Look past it for a JSON
 			// error object before falling back to the original prose.
@@ -11190,9 +11198,11 @@ func unsupportedOptionalField(fault any, field string) bool {
 				return true
 			}
 		}
-		for _, match := range valueRejectedForField.FindAllStringSubmatch(v, -1) {
-			if match[1] == field {
-				return true
+		if matchValue {
+			for _, match := range valueRejectedForField.FindAllStringSubmatch(v, -1) {
+				if match[1] == field {
+					return true
+				}
 			}
 		}
 		for _, match := range unsupportedFieldList.FindAllStringSubmatchIndex(v, -1) {
@@ -11211,7 +11221,7 @@ func unsupportedOptionalField(fault any, field string) bool {
 		}
 	case []any:
 		for _, item := range v {
-			if unsupportedOptionalField(item, field) {
+			if unsupportedOptionalFieldWithValue(item, field, matchValue) {
 				return true
 			}
 		}
@@ -11236,7 +11246,7 @@ func unsupportedOptionalField(fault any, field string) bool {
 			return true
 		}
 		for _, key := range []string{"error", "message", "detail", "details", "errors", "description", "metadata", "raw"} {
-			if unsupportedOptionalField(v[key], field) {
+			if unsupportedOptionalFieldWithValue(v[key], field, matchValue) {
 				return true
 			}
 		}
