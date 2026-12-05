@@ -8370,8 +8370,8 @@ function routingPage(part) {
     ["classifyPrompt", "Classifier prompt"], ["classifyImage", "Images"], ["review", "Review"], ["accounts", "Accounts", "list"], ["keys", "Gateway keys", "list"],
     ["redact", "Masking"], ["fast", "Fast", "list"], ["ultra", "Ultra", "list"], ["off", "Turned off", "list"], ["weights", "Weights"], ["effortMaps", "Reasoning maps"],
     ["family", "Family"], ["template", "Template"]];
-  // a field of a version as words; "" is not set
-  function histVal(g, k) {
+  // a field of a version as words; "" is not set (or [] for list fields)
+  function histVal(g, k, list) {
     const v = g[k];
     // a member by its provider and model, its own reasoning and account
     // too: the same model on two accounts is two members
@@ -8384,6 +8384,7 @@ function routingPage(part) {
     if (k === "sink") return g.sink ? t("On") : g.noSink ? t("Off") : "";
     if (k === "unlists" || k === "classifyImage") return v ? t("On") : "";
     if (Array.isArray(v)) return v.map(String);
+    if (list) return [];
     if (v && typeof v === "object") return Object.keys(v).length ? JSON.stringify(v) : "";
     return v ? String(v) : "";
   }
@@ -8391,7 +8392,7 @@ function routingPage(part) {
   function histDiff(a, b) {
     const out = [];
     for (const [k, label, list] of HIST_FIELDS) {
-      const x = histVal(a, k), y = histVal(b, k);
+      const x = histVal(a, k, list), y = histVal(b, k, list);
       if (JSON.stringify(x) === JSON.stringify(y)) continue;
       if (list) {
         const added = y.filter((v) => !x.includes(v)), removed = x.filter((v) => !y.includes(v));
