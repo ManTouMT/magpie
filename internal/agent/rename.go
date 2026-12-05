@@ -14,28 +14,41 @@ import (
 func RenameProvider(from, to string) ([]string, error) {
 	from = strings.ToLower(strings.TrimSpace(from))
 	to = strings.ToLower(strings.TrimSpace(to))
+	var refMoved []string
 	moved, err := renameRefs(func(ref string) (string, bool) {
 		if rest, ok := strings.CutPrefix(ref, from+"/"); ok && from != to {
 			return to + "/" + rest, true
 		}
 		return "", false
-	}, func() error { return provider.Rename(from, to) })
-	if err != nil {
-		return moved, err
-	}
-	if from != to {
-		for _, a := range Detected() {
-			if a.RenameRefs == nil || a.handWired() {
-				continue
-			}
-			ok, err := a.RenameRefs(from, to)
-			if err != nil {
-				return moved, err
-			}
-			if ok && !slices.Contains(moved, a.Name) {
-				moved = append(moved, a.Name)
+	}, func() error {
+		if err := provider.Rename(from, to); err != nil {
+			return err
+		}
+		// Run per-agent RenameRefs before Apply rewrites fields so remembered
+		// fallback state (e.g. Pi subagent gone.Left) migrates first.
+		if from != to {
+			for _, a := range Detected() {
+				if a.RenameRefs == nil || a.handWired() {
+					continue
+				}
+				ok, err := a.RenameRefs(from, to)
+				if err != nil {
+					return err
+				}
+				if ok && !slices.Contains(refMoved, a.Name) {
+					refMoved = append(refMoved, a.Name)
+				}
 			}
 		}
+		return nil
+	})
+	for _, name := range refMoved {
+		if !slices.Contains(moved, name) {
+			moved = append(moved, name)
+		}
+	}
+	if err != nil {
+		return moved, err
 	}
 	SyncCatalog()
 	return moved, nil
