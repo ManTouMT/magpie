@@ -303,8 +303,9 @@ type rowChunk struct {
 // rowMsg is the Text of a row's Claude message id, after rowText's, and
 // rowError its error's
 const (
-	rowMsg   = 38
-	rowError = 9
+	rowMsg       = 38
+	rowError     = 9
+	rowRequestID = 11
 	// rowClient is the Text of the client's own name, when the user counts
 	// it as another agent (Row.Client, #1958)
 	rowClient = 33
@@ -1855,6 +1856,8 @@ func msgKeysOf(chunks []*rowChunk) []*chunkMsgKeys {
 }
 
 // appendMsgKeys appends the keys of open's rows that have a message id.
+// Include non-empty RequestID in the identity key so two independent Claude
+// calls that happen to share a message id are not deduplicated into one.
 func appendMsgKeys(keys []msgKey, open *rowChunk) []msgKey {
 	if msgKeysOpening != nil {
 		msgKeysOpening(open)
@@ -1865,7 +1868,11 @@ func appendMsgKeys(keys []msgKey, open *rowChunk) []msgKey {
 		if msg == "" {
 			continue
 		}
-		keys = append(keys, msgKey{maphash.String(msgSeeds[0], msg), uint32(maphash.String(msgSeeds[1], msg)), int32(j)})
+		id := msg
+		if req := open.Strings[open.text(p, rowRequestID)]; req != "" {
+			id += "\x00" + req
+		}
+		keys = append(keys, msgKey{maphash.String(msgSeeds[0], id), uint32(maphash.String(msgSeeds[1], id)), int32(j)})
 	}
 	return keys
 }

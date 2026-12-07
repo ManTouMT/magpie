@@ -293,10 +293,14 @@ func callsFor(since time.Time, session, agent string) []Call {
 				c.Agent = "cindy"
 			}
 			if c.Msg != "" {
-				if seen[c.Msg] {
+				key := c.Msg
+				if c.RequestID != "" {
+					key += "\x00" + c.RequestID
+				}
+				if seen[key] {
 					continue
 				}
-				seen[c.Msg] = true
+				seen[key] = true
 			}
 			if (since.IsZero() || !c.Time.Before(since)) && (session == "" || c.Session == session) {
 				out = append(out, c)
