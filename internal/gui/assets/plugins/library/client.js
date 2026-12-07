@@ -1428,6 +1428,7 @@ magpie.plugin("library", (ctx) => {
     }
     return new Set(now.split(",").filter(Boolean));
   }
+  window.libraryUntaken = untaken;
   function allTabs(n = () => "") {
     const off = tabsAgentless() ? null : untaken();
     return tabsAgentless() ? [
