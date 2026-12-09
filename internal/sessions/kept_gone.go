@@ -54,7 +54,7 @@ func forgetGoneSeen() {
 // ones') and each packed session. It gives the orphan shards whose calls
 // couldn't be kept, for the sweep to leave until the next.
 func keepGone(root string, on map[string]struct{}, shards map[string]bool) (hold map[string]bool) {
-	type gone struct{ path, agent, shard string }
+	type gone struct{ path, agent, shard, pack string }
 	var all []gone
 	entries, _ := os.ReadDir(root)
 	for _, e := range entries {
@@ -66,28 +66,33 @@ func keepGone(root string, on map[string]struct{}, shards map[string]bool) (hold
 			continue
 		}
 		if surelyGone(path, agent) {
-			all = append(all, gone{path, agent, e.Name()})
+			all = append(all, gone{path: path, agent: agent, shard: e.Name()})
 		}
 	}
 	callPacks.Lock()
 	packsFor(root)
-	var packed []string
+	type packedGone struct{ path, pack string }
+	var packed []packedGone
 	goneMu.Lock()
-	for p := range callPacks.byPath {
+	for p, r := range callPacks.byPath {
 		if _, listed := on[p]; !listed && !goneSeen[p] {
 			goneSeen[p] = true
-			packed = append(packed, p)
+			packFile := ""
+			if r != nil {
+				packFile = r.file
+			}
+			packed = append(packed, packedGone{path: p, pack: packFile})
 		}
 	}
 	goneMu.Unlock()
 	callPacks.Unlock()
-	for _, p := range packed {
-		b, ok := packedCalls(p)
+	for _, pg := range packed {
+		b, ok := packedCalls(pg.path)
 		if !ok {
 			continue
 		}
-		if _, agent := frameHead(bytes.NewReader(b)); surelyGone(p, agent) {
-			all = append(all, gone{path: p, agent: agent})
+		if _, agent := frameHead(bytes.NewReader(b)); surelyGone(pg.path, agent) {
+			all = append(all, gone{path: pg.path, agent: agent, pack: pg.pack})
 		}
 	}
 	if len(all) == 0 {
@@ -109,6 +114,9 @@ func keepGone(root string, on map[string]struct{}, shards map[string]bool) (hold
 			if g.shard != "" {
 				hold[g.shard] = true
 			} else {
+				if g.pack != "" {
+					hold[filepath.Base(g.pack)] = true
+				}
 				delete(goneSeen, g.path) // tried again on the next sweep
 			}
 		}
