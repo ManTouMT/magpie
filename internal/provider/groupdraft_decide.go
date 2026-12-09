@@ -21,10 +21,75 @@ import (
 const draftDecidersMost = 20
 
 // draftDeciders are the decision models a draft's classifier may be: the
-// user's offered ones, cut to draftDecidersMost.
-func draftDeciders() []Entry {
-	ds := OfferedDeciders(nil)
-	return ds[:min(len(ds), draftDecidersMost)]
+// user's offered ones, cut to draftDecidersMost with any named in text
+// kept first so a set-up provider past the cap is still offered and not
+// reported as missing.
+func draftDeciders(text string) []Entry {
+	return cutDraftDeciders(OfferedDeciders(nil), text)
+}
+
+// cutDraftDeciders is ds, cut to draftDecidersMost while keeping decision
+// models named in text ahead of unnamed ones (and at least one per named
+// provider when named models alone exceed the cap).
+func cutDraftDeciders(ds []Entry, text string) []Entry {
+	if len(ds) <= draftDecidersMost {
+		return ds
+	}
+	lower := strings.ToLower(text)
+	var namedWords []string
+	for _, n := range deciderNames() {
+		if slices.ContainsFunc(n.words, func(w string) bool { return hasWord(lower, w) }) {
+			for _, w := range n.words {
+				if !slices.Contains(namedWords, w) {
+					namedWords = append(namedWords, w)
+				}
+			}
+		}
+	}
+	words := strings.FieldsFunc(lower, func(r rune) bool {
+		return (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '.' && r != '-'
+	})
+	matchesText := func(e Entry) bool {
+		of := strings.ToLower(strings.Join([]string{e.ID, e.Name, e.Model, e.Provider.ID, e.Provider.Name}, " "))
+		for _, w := range namedWords {
+			if strings.Contains(of, w) {
+				return true
+			}
+		}
+		for _, w := range words {
+			if len(w) >= 3 && strings.Contains(of, w) {
+				return true
+			}
+		}
+		return false
+	}
+	var named, rest []Entry
+	for _, e := range ds {
+		if matchesText(e) {
+			named = append(named, e)
+		} else {
+			rest = append(rest, e)
+		}
+	}
+	if len(named) > draftDecidersMost {
+		var first, extra []Entry
+		seen := map[string]bool{}
+		for _, e := range named {
+			pid := ""
+			if e.Provider != nil {
+				pid = e.Provider.ID
+			}
+			if !seen[pid] {
+				seen[pid] = true
+				first = append(first, e)
+			} else {
+				extra = append(extra, e)
+			}
+		}
+		named = append(first, extra...)
+	}
+	out := append(named, rest...)
+	return out[:min(len(out), draftDecidersMost)]
 }
 
 // deciderName is a decision provider a user may name, by the name it is

@@ -362,7 +362,7 @@ func DraftGroup(ctx context.Context, ask DraftAsk, model func(ctx context.Contex
 		return Draft{}, ErrDraftNoModels
 	}
 	groups := Groups()
-	ds := draftDeciders()
+	ds := draftDeciders(ask.Text)
 	missing := missingDeciders(ask.Text, ds)
 	known, classifiers := map[string]bool{}, map[string]bool{}
 	for _, m := range ms {

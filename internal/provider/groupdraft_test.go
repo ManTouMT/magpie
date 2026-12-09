@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -281,5 +282,61 @@ func TestDraftGroupSaysANamedDeciderIsMissing(t *testing.T) {
 	}
 	if strings.Contains(f.asked[0], `say so in "unmet"`) {
 		t.Errorf("told a set-up decider is missing:\n%s", f.asked[0])
+	}
+}
+
+// A set-up decision provider past draftDecidersMost is kept ahead of
+// unnamed ones when the user names it, so Smart create offers it to the
+// drafting model and never reports it as missing.
+func TestDraftGroupKeepsNamedDeciderPastCap(t *testing.T) {
+	deepseekHome(t, "deepseek-v4-pro", "deepseek-v4-flash")
+	var ids []string
+	for i := 1; i <= draftDecidersMost; i++ {
+		ids = append(ids, fmt.Sprintf("rank-%02d", i))
+	}
+	for _, p := range []Provider{
+		{ID: "aa-ranker", Name: "AA Ranker", Key: "k", Decide: "http://127.0.0.1:1/v1", Models: ids},
+		{ID: "zz-ranker", Name: "ZZ Ranker", Key: "k", Decide: "http://127.0.0.1:1/v1", Models: []string{"judge"}},
+	} {
+		if err := Save(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if all := OfferedDeciders(nil); len(all) <= draftDecidersMost {
+		t.Fatalf("offered deciders = %d, want > %d", len(all), draftDecidersMost)
+	}
+	const cl = "zz-ranker/judge"
+	answer := `{"name": "By task", "members": ["deepseek/deepseek-v4-pro", "deepseek/deepseek-v4-flash"], "routing": "order",
+		"rules": [{"use": "deepseek/deepseek-v4-flash", "intent": "an easy task"}], "classifier": "` + cl + `"}`
+	f := &fakeDrafter{answers: []string{answer}}
+	d, err := DraftGroup(context.Background(), DraftAsk{Text: "Use ZZ Ranker as the classifier", Lang: "en"}, f.ask)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Group.Classifier != cl {
+		t.Errorf("classifier = %q, want %q", d.Group.Classifier, cl)
+	}
+	if !strings.Contains(f.asked[0], cl) {
+		t.Errorf("prompt omitted named decider %s:\n%s", cl, f.asked[0])
+	}
+	if len(d.Unmet) != 0 {
+		t.Errorf("unmet = %q, want none for set-up provider", d.Unmet)
+	}
+	if strings.Contains(f.asked[0], `say so in "unmet"`) {
+		t.Errorf("prompt falsely said set-up decider is missing:\n%s", f.asked[0])
+	}
+
+	// Naming both providers when their combined models exceed the cap
+	// still keeps at least one model from each provider.
+	f = &fakeDrafter{answers: []string{answer}}
+	d, err = DraftGroup(context.Background(), DraftAsk{Text: "Use AA Ranker or ZZ Ranker as the classifier", Lang: "en"}, f.ask)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Unmet) != 0 {
+		t.Errorf("both named: unmet = %q, want none", d.Unmet)
+	}
+	if !strings.Contains(f.asked[0], cl) {
+		t.Errorf("both named: prompt omitted %s", cl)
 	}
 }
