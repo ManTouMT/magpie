@@ -16,9 +16,11 @@ package tuidrive
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -163,24 +165,29 @@ func (t *Term) Ended(err error, open bool) {
 // of the terminal: where the cursor is, and what terminal it is.
 func (t *Term) read() {
 	defer close(t.readDone)
-	buf := make([]byte, 64<<10)
+	replies := append([]Reply{
+		{Ask: "\x1b[6n", Answer: "\x1b[1;1R"},
+		{Ask: "\x1b[c", Answer: "\x1b[?62;c"},
+		{Ask: "\x1b[0c", Answer: "\x1b[?62;c"},
+	}, t.Replies...)
+	// A read can end inside a query. Keep only the bytes that could
+	// start an unfinished query; feed only new bytes to the screen.
+	overlap := 0
+	for _, r := range replies {
+		overlap = max(overlap, len(r.Ask)-1)
+	}
+	buf := make([]byte, (64<<10)+overlap)
+	tail := 0
 	for {
-		n, err := t.pty.Read(buf)
+		n, err := t.pty.Read(buf[tail:])
 		if n > 0 {
 			t.nread.Add(int64(n))
-			d := buf[:n]
-			if bytes.Contains(d, []byte("\x1b[6n")) {
-				_, _ = io.WriteString(t.pty, "\x1b[1;1R")
-			}
-			if bytes.Contains(d, []byte("\x1b[c")) || bytes.Contains(d, []byte("\x1b[0c")) {
-				_, _ = io.WriteString(t.pty, "\x1b[?62;c")
-			}
-			for _, r := range t.Replies {
-				if bytes.Contains(d, []byte(r.Ask)) {
-					_, _ = io.WriteString(t.pty, r.Answer)
-				}
-			}
+			d := buf[tail : tail+n]
+			t.answerQueries(replies, buf[:tail+n], tail)
 			t.Feed(d)
+			keep := min(overlap, tail+n)
+			copy(buf, buf[tail+n-keep:tail+n])
+			tail = keep
 		}
 		if err != nil {
 			// a terminal read non-blocking with nothing to read yet is
@@ -192,6 +199,35 @@ func (t *Term) read() {
 			}
 			return
 		}
+	}
+}
+
+// answerQueries answers only requests completed by this read, in the
+// order they completed. A request wholly in the retained tail was
+// already answered.
+func (t *Term) answerQueries(replies []Reply, b []byte, tail int) {
+	type match struct {
+		end    int
+		answer string
+	}
+	var matches []match
+	for _, r := range replies {
+		if r.Ask == "" {
+			continue
+		}
+		for start := max(0, tail-len(r.Ask)+1); start < len(b); {
+			i := bytes.Index(b[start:], []byte(r.Ask))
+			if i < 0 {
+				break
+			}
+			end := start + i + len(r.Ask)
+			matches = append(matches, match{end: end, answer: r.Answer})
+			start = end
+		}
+	}
+	slices.SortStableFunc(matches, func(a, b match) int { return cmp.Compare(a.end, b.end) })
+	for _, m := range matches {
+		_, _ = io.WriteString(t.pty, m.answer)
 	}
 }
 
