@@ -9081,6 +9081,12 @@ func relayFailing(w http.ResponseWriter, r *http.Request, from provider.Protocol
 				alive = true
 				break
 			}
+			// KFetch is rendered as a tool-result card on Anthropic Messages
+			// only; Chat and Responses encoders ignore it, so it must not
+			// commit an HTTP 200 stream ahead of a pre-output error (e.g. 429).
+			if ev.Kind == KFetch && from != provider.Anthropic {
+				continue
+			}
 			head = append(head, ev)
 			if ev.Kind != KStart && ev.Kind != KUsage {
 				break
