@@ -8402,14 +8402,10 @@ function routingPage(part) {
   // names them ("ChatGPT · Office"). Its accounts' names stay off the line
   // and its hover, as a local provider's do.
   function groupQuota(g) {
-    if (!Array.isArray(quotas)) return [];
-    const routed = routedMembers(g), seen = new Set(), lines = [];
-    for (const i of g.memberInfo || []) {
-      if (!barMember(g, i, routed)) continue;
-      const { key, subs } = memberCards(i);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      if (!subs.length) continue;
+    const allowed = groupProviderCards(g);
+    if (!allowed.length) return [];
+    const lines = [];
+    for (const { key, member: i, subs } of allowed) {
       const pv = i.cards ? subs[0].name || key : i.name || i.provider;
       // an account with a balance alone is read (memberCards), its
       // balance added up with the others' (mergeQuotas)
@@ -8450,14 +8446,20 @@ function routingPage(part) {
   }
   // planRest: the members of g shown on its card that no bar of bars
   // (groupQuota's, one a provider) stands for: a member that is a group,
-  // whose provider is off or has no plan read, or one switched off in the
-  // group (said "(off)"), whose provider's bar is the members' on. Null when no member has a
-  // bar, so the card's line is the same with the plans shown or hidden
+  // whose provider is off or has no plan read, whose pinned account is not
+  // allowed, or one switched off in the group (said "(off)"), whose
+  // provider's bar is the members' on. Null when no member has a bar, so
+  // the card's line is the same with the plans shown or hidden
   function planRest(g, bars) {
     if (!bars.length) return null;
     const barred = new Set(bars.map((l) => l.dataset.provider));
     const routed = routedMembers(g);
-    const has = (id) => { const i = memberInfoOf(g, id); return !!i && barMember(g, i, routed) && barred.has(memberCards(i).key); };
+    const has = (id) => {
+      const i = memberInfoOf(g, id);
+      if (!i || !barMember(g, i, routed)) return false;
+      const { key, subs } = memberCards(i);
+      return barred.has(key) && subs.some((q) => cardAllowedByMember(g, i, q));
+    };
     const shown = shownMembers(g);
     return shown.some(has) ? shown.filter((id) => !has(id)) : null;
   }
@@ -8481,6 +8483,59 @@ function routingPage(part) {
       if (subs.length) return { key: k, subs };
     }
     return { key: i.cards, subs: [] };
+  }
+  // quotaAccountId maps a local Usage quota card q to "<provider>/<id>" as
+  // Group.Accounts and Member.Account store it (key fingerprint for keys,
+  // LoginID for signed-in accounts via groups.accounts when present).
+  function quotaAccountId(q, pid) {
+    if (!q || q.from || !pid) return "";
+    if (q.key) return pid + "/" + q.key;
+    const u = String(q.user || "").trim();
+    if (!u) return "";
+    const lc = u.toLowerCase();
+    const accts = groups?.accounts?.[pid] || [];
+    const hit = accts.find((a) => String(a.user || "").toLowerCase() === lc)
+      || accts.find((a) => String(a.id || "").toLowerCase() === pid.toLowerCase() + "/" + lc);
+    if (hit) return hit.id;
+    const alias = String(q.alias || "").trim().toLowerCase();
+    const byName = accts.filter((a) => String(a.name || "").toLowerCase() === lc || (alias && String(a.name || "").toLowerCase() === alias));
+    if (byName.length === 1) return byName[0].id;
+    return pid + "/" + u;
+  }
+  // cardAllowedByMember reports whether member i in group g can use quota
+  // card q under g.accounts and i's pinned account (matching gateway
+  // groupHeld and memberHeld).
+  function cardAllowedByMember(g, i, q) {
+    if (q.from || i.cards) return true;
+    const pin = i.account || memberAccount(i.id)?.id || "";
+    const aid = quotaAccountId(q, i.provider);
+    if (pin && (!aid || aid.toLowerCase() !== pin.toLowerCase())) return false;
+    if (g.accounts?.length && !groupAllows(g.accounts, aid || (i.provider + "/\x00"))) return false;
+    return true;
+  }
+  // groupProviderCards returns [{key, member, subs}] for each provider or
+  // remote card key used by at least one active barMember of g, uniting
+  // the quota cards allowed across all active members of that provider.
+  function groupProviderCards(g) {
+    if (!Array.isArray(quotas) || g.decides) return [];
+    const routed = routedMembers(g), byKey = new Map();
+    for (const i of g.memberInfo || []) {
+      if (!barMember(g, i, routed)) continue;
+      const { key, subs } = memberCards(i);
+      if (!subs.length) continue;
+      let entry = byKey.get(key);
+      if (!entry) {
+        entry = { key, member: i, subs, members: [] };
+        byKey.set(key, entry);
+      }
+      entry.members.push(i);
+    }
+    const out = [];
+    for (const entry of byKey.values()) {
+      const subs = entry.subs.filter((q) => entry.members.some((m) => cardAllowedByMember(g, m, q)));
+      if (subs.length) out.push({ key: entry.key, member: entry.member, subs });
+    }
+    return out;
   }
   // windowHours: how long a window runs, from its name ("5 hours", "7
   // days · Opus", "Weekly", "Month"); Infinity when it doesn't say (a
@@ -8707,16 +8762,13 @@ function routingPage(part) {
   // (out), the windows counted (ws) and how they were told (how); off
   // names the members switched off, said apart
   function planTokens(g) {
-    const out = { whole: 0, left: 0, n: 0, all: 0, by: [], keys: [], off: [] };
+    const out = { whole: 0, left: 0, n: 0, all: 0, by: [], keys: [], cards: [], off: [] };
     if (!Array.isArray(quotas) || g.decides) return out;
-    const routed = routedMembers(g), seen = new Set();
     for (const i of g.memberInfo || []) {
       if (!g.members.includes(i.id) || i.group || !i.provider) continue;
-      if (i.providerOff || (g.off || []).includes(i.id)) { if (g.routing !== "manual") out.off.push(i); continue; }
-      if (!barMember(g, i, routed)) continue;
-      const { key, subs } = memberCards(i);
-      if (seen.has(key) || !subs.length) continue;
-      seen.add(key);
+      if (i.providerOff || (g.off || []).includes(i.id)) { if (g.routing !== "manual") out.off.push(i); }
+    }
+    for (const { key, member: i, subs } of groupProviderCards(g)) {
       const rate = gTokens?.rates?.[g.id]?.[i.provider], cost = gTokens?.costs?.[g.id]?.[i.provider];
       const p = { name: i.cards ? subs[0].name || key : i.name || i.provider, whole: 0, left: 0, n: 0, all: 0, out: [], ws: [], how: new Set(), rate, cost };
       const cards = [];
@@ -8751,6 +8803,7 @@ function routingPage(part) {
       out.all += p.all;
       out.by.push(p);
       out.keys.push(key);
+      for (const { q } of cards) out.cards.push(q);
     }
     return out;
   }
@@ -8771,10 +8824,11 @@ function routingPage(part) {
   // sharedWith: how many other groups send through the accounts this
   // one counts, by the members each sends to (routedMembers): what is
   // left is theirs as much as its own
-  function sharedWith(g, keys) {
-    if (!keys.length) return 0;
+  function sharedWith(g, cards) {
+    if (!cards?.length) return 0;
+    const used = new Set(cards);
     return (groups?.groups || []).filter((x) => x.id !== g.id && !x.hidden && !x.decides && !x.disabled
-      && (x.memberInfo || []).some((i) => !i.group && !i.providerOff && i.provider && routedMembers(x).includes(i.id) && keys.includes(memberCards(i).key))).length;
+      && groupProviderCards(x).some(({ subs }) => subs.some((q) => used.has(q)))).length;
   }
   // tokenTip: the row's tooltip. What is left comes first and alone:
   // plan accounts only, for each provider its window, the figure, n of
@@ -8838,7 +8892,7 @@ function routingPage(part) {
       if (est.by.some((p) => p.tight)) lines.push(t("Each account is counted by its window with the fewest tokens left, of those a day or longer: routing stops it when any runs out."));
       const spans = new Set(est.by.flatMap((p) => p.ws.map(windowSpan)));
       if (spans.size > 1) lines.push(t("The windows run for different lengths: the sum is what each has left now, before it starts again."));
-      const others = sharedWith(g, est.keys);
+      const others = sharedWith(g, est.cards);
       if (others) lines.push(t(others === 1 ? "Another group sends through these accounts too, so what is left is shared with it." : "{n} other groups send through these accounts too, so what is left is shared with them.", { n: others }));
     }
     // the members switched off, by name: their accounts are in no count above

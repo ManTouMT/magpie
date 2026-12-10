@@ -44,6 +44,7 @@ type keyModelJSON struct {
 	Group   bool     `json:"group,omitempty"`   // a routing group (Magic_zero on Discord)
 	Account bool     `json:"account,omitempty"` // a signed-in account the key may be held to (#905)
 	Key     bool     `json:"key,omitempty"`     // one of a provider's keys, by its KeyID
+	User    string   `json:"user,omitempty"`    // account username for matching Usage quota cards when ID is a LoginID
 	Plan    string   `json:"plan,omitempty"`    // the account's subscription, for the menu's note
 	// Decides marks a decision model (Jev, Clef…), which no agent lists:
 	// a key held to some models reaches it at /v1/systemone, and another

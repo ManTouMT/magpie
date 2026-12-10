@@ -458,7 +458,11 @@ func groupAccounts(gs []provider.Group) map[string][]keyModelJSON {
 		}
 		name := cmp.Or(p.Name, p.ID)
 		for _, a := range refs {
-			out[p.ID] = append(out[p.ID], keyModelJSON{ID: p.ID + "/" + a.ID, Name: a.Shown(p), Provider: p.ID, ProviderName: name, Account: !a.Key, Key: a.Key, Plan: a.Plan})
+			user := ""
+			if !a.Key {
+				user = a.User
+			}
+			out[p.ID] = append(out[p.ID], keyModelJSON{ID: p.ID + "/" + a.ID, Name: a.Shown(p), User: user, Provider: p.ID, ProviderName: name, Account: !a.Key, Key: a.Key, Plan: a.Plan})
 		}
 	}
 	return out
