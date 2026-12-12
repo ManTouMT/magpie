@@ -59,6 +59,9 @@ type DailyCredits struct {
 	// Since is the day magpie first read the account's credits: the days
 	// before it aren't known, not unused.
 	Since string `json:"since"`
+	// AvailableFrom is the first day covered when the card omits older
+	// history. Since still names the first reading, not the display cutoff.
+	AvailableFrom string `json:"availableFrom,omitempty"`
 	// Days are the days of the last creditsShown with credits used, oldest
 	// first.
 	Days []DayCredits `json:"days"`
@@ -454,6 +457,9 @@ func withDailyCredits(qs []SubscriptionQuota, now time.Time) []SubscriptionQuota
 				continue
 			}
 			d := &DailyCredits{Since: a.Since, Days: []DayCredits{}, Window: c.name}
+			if a.Since < cut {
+				d.AvailableFrom = cut
+			}
 			if c.unit != "credits" {
 				d.Unit = c.unit
 			}

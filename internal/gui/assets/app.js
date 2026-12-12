@@ -16870,8 +16870,8 @@ async function moveUsage(key, to) {
 // named: the window's name by the head, for a card with several.
 function creditDays(daily, named) {
   const box = el("div", "credit-days");
-  const { since, days, window: pool, unit } = daily;
-  const by = new Map(days.map((d) => [d.day, d.used]));
+  const { since, days, window: pool, unit, availableFrom: cut = "" } = daily;
+  const by = new Map(days.map(d => [d.day, d.used]));
   const key = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   const today = new Date();
   today.setHours(12, 0, 0, 0);
@@ -16886,30 +16886,31 @@ function creditDays(daily, named) {
   for (let i = n - 1; i >= 0; i--) {
     const d = new Date(last);
     d.setDate(d.getDate() - i);
-    list.push({ day: key(d), date: d, used: by.get(key(d)) || 0, known: key(d) >= since });
+    const day = key(d);
+    list.push({ day, date: d, used: by.get(day) || 0, known: day >= since && day >= cut });
   }
-  const num = (v) => { try { if (unit) return new Intl.NumberFormat(intlLang(), { style: "currency", currency: unit.toUpperCase() }).format(v); } catch {} return (Math.round(v * 100) / 100).toLocaleString(intlLang()); };
+  const num = (v) => { try { if (unit) return v.toLocaleString(intlLang(), { style: "currency", currency: unit }); } catch {} return (Math.round(v * 100) / 100).toLocaleString(intlLang()); };
   const dayName = (d) => d.toLocaleDateString(intlLang(), { month: "short", day: "numeric" });
-  const sum = list.reduce((a, d) => a + d.used, 0);
-  const head = el("div", "cd-head");
-  const name = el("span", "", t(unit ? "Spent per day" : "Credits used per day") + (named && pool ? " · " + t(pool) : ""));
-  name.title = t("Counted from magpie's readings of the vendor's meter, since {date}: what is used while magpie isn't reading it is counted on the day it next does", { date: dayName(new Date(since + "T12:00:00")) });
-  head.append(name, el("b", "", n > 1 ? t("{n} in {days} days", { n: num(sum), days: n }) : range && range.to !== key(today) ? t("{n} on {date}", { n: num(sum), date: dayName(last) }) : t("{n} today", { n: num(sum) })));
+  const began = dayName(dayOfKey(since)), sum = num(list.reduce((a, d) => a + d.used, 0));
+  const head = el("div", "cd-head"), name = el("span", "", t(unit ? "Spent per day" : "Credits used per day") + (named && pool ? " · " + t(pool) : ""));
+  name.title = t("Counted from magpie's readings of the vendor's meter, since {date}: what is used while magpie isn't reading it is counted on the day it next does", { date: began });
+  head.append(name, el("b", "", list[0].day < cut ? t("Unknown") : n > 1 ? t("{n} in {days} days", { n: sum, days: n }) : range && range.to !== key(today) ? t("{n} on {date}", { n: sum, date: dayName(last) }) : t("{n} today", { n: sum })));
   box.append(head);
   if (n > 1) {
     const bars = el("div", "cd-bars");
-    const peak = Math.max(...list.map((d) => d.used), 0);
+    const peak = Math.max(...list.map(d => d.used));
     for (const d of list) {
       const b = el("span", "cd-day" + (d.known ? "" : " unknown"));
       const fill = el("i");
       fill.style.height = d.known && peak ? Math.max(d.used ? 6 : 0, 100 * d.used / peak).toFixed(1) + "%" : "0%";
       b.append(fill);
-      b.title = d.known ? t(unit ? "{date}: {n} spent" : "{date}: {n} credits", { date: dayName(d.date), n: num(d.used) }) : t("{date}: not counted — magpie began counting on {since}", { date: dayName(d.date), since: dayName(new Date(since + "T12:00:00")) });
+      const date = dayName(d.date);
+      b.title = d.day < cut ? date + ": " + t("Unknown") : d.known ? t(unit ? "{date}: {n} spent" : "{date}: {n} credits", { date, n: num(d.used) }) : t("{date}: not counted — magpie began counting on {since}", { date, since: began });
       bars.append(b);
     }
     box.append(bars);
   }
-  if (since > list[0].day) box.append(el("div", "cd-note", t("Counted since {date}", { date: dayName(new Date(since + "T12:00:00")) })));
+  if (since > list[0].day) box.append(el("div", "cd-note", t("Counted since {date}", { date: began })));
   return box;
 }
 

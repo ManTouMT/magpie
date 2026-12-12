@@ -225,6 +225,10 @@ error stays in the card's tooltip, and the read never falls back to `-p`.
 both engines and all five languages, with an account error in a successful
 HTTP reply, then a successful read after setup and an unrelated card error.
 
+When a daily credits card omits older readings, `daily.availableFrom`
+marks the first day covered by the response, even when that day has no usage entry. Earlier days and totals spanning them are
+unknown, not zero. `since` still names the first reading.
+
 ### A Remote magpie's allowances
 
 A Remote magpie's cards (`from` set, `<remote>/<card>` ids) are kept

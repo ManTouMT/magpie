@@ -95,6 +95,13 @@ func TestDailyCredits(t *testing.T) {
 	if len(b) > 2000 {
 		t.Errorf("the file is %d bytes", len(b))
 	}
+	// A day just outside the card is still on disk. Keep the first
+	// reading separate from the inclusive lower bound of the response.
+	got = withDailyCredits(cards[:1], day(2, 12).AddDate(0, 0, creditsShown))
+	want = &DailyCredits{Since: "2026-10-01", AvailableFrom: "2026-10-02", Days: []DayCredits{{"2026-10-02", 30}, {"2026-10-03", 6}, {"2026-10-05", 60}}, Window: "Credits"}
+	if d := dailyOf(t, got, "李雷"); !reflect.DeepEqual(d, want) {
+		t.Errorf("clipped history: %+v, want %+v", d, want)
+	}
 	// days long gone are dropped from the file at the next reading, and a
 	// card isn't told of days older than creditsShown
 	noteDailyCredits([]SubscriptionQuota{wbCard("workbuddy", "李雷", 71, 5600)}, day(5, 14).AddDate(1, 2, 0))

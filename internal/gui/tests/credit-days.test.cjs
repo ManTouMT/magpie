@@ -12,12 +12,10 @@ const { test } = require("node:test");
 const { chromium, webkit } = require("playwright");
 
 const assets = path.resolve(__dirname, "../assets");
-const dayKey = (back) => {
-  const d = new Date();
-  d.setHours(12, 0, 0, 0);
-  d.setDate(d.getDate() - back);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-};
+// The API fixture and the browser must agree on today, even when the
+// runner and WebKit use different time zones or the test spans midnight.
+const now = Date.UTC(2026, 11, 13, 12);
+const dayKey = (back) => new Date(now - back * 864e5).toISOString().slice(0, 10);
 const quotas = () => [
   { provider: "workbuddy", name: "WorkBuddy", icon: "workbuddy-color", plan: "Free", user: "李雷", windows: [{ name: "Credits", used: 8.9, display: "500.52 / 5600" }],
     daily: { since: dayKey(4), days: [{ day: dayKey(4), used: 30.25 }, { day: dayKey(2), used: 60 }, { day: dayKey(0), used: 12.5 }] } },
@@ -61,7 +59,8 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         }
         await browser.close();
       });
-      const page = await (await browser.newContext({ viewport: { width: 900, height: 760 }, reducedMotion: "reduce" })).newPage();
+      const page = await (await browser.newContext({ viewport: { width: 900, height: 760 }, reducedMotion: "reduce", timezoneId: "UTC" })).newPage();
+      await page.clock.setFixedTime(now);
       page.setDefaultTimeout(5000);
       page.setDefaultNavigationTimeout(60000);
       const errors = [];
@@ -76,6 +75,24 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       assert.equal(await box.locator(".cd-head b").textContent(), w.today);
       assert.equal(await box.locator(".cd-day").count(), 0, "one day: its figure, no bars");
       assert.equal(await page.locator(".subscription-card", { hasText: "Codex" }).locator(".credit-days").count(), 0);
+
+      // A gap inside the returned days is zero. Before them it is unknown.
+      const history = await page.evaluate(() => {
+        const saved = period;
+        try {
+          const daily = { since: "2026-07-01", availableFrom: "2026-08-15", days: [{ day: "2026-08-15", used: 3 }] };
+          return ["14..14", "15..15", "16..16", "14..15"].map((span) => {
+            period = span.split("..").map((d) => "2026-08-" + d).join("..");
+            const card = creditDays(daily);
+            return [card.querySelector("b").textContent, card.querySelectorAll(".cd-day.unknown").length];
+          });
+        } finally { period = saved; }
+      });
+      const missing = lang === "en" ? "Unknown" : "未知";
+      assert.deepEqual(history[0], [missing, 0]);
+      assert.match(history[1][0], /3/);
+      assert.match(history[2][0], /0/);
+      assert.deepEqual(history[3], [missing, 1]);
 
       // 7 days: a bar a day, oldest first; the days before counting began
       // empty, and the card saying since when
@@ -125,7 +142,8 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
     test(`${engine} ${lang}: every provider's credits a day, pool by pool`, async (t) => {
       const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
       t.after(() => browser.close());
-      const page = await (await browser.newContext({ viewport: { width: 360, height: 760 }, reducedMotion: "reduce" })).newPage();
+      const page = await (await browser.newContext({ viewport: { width: 360, height: 760 }, reducedMotion: "reduce", timezoneId: "UTC" })).newPage();
+      await page.clock.setFixedTime(now);
       page.setDefaultTimeout(5000);
       page.setDefaultNavigationTimeout(60000);
       const errors = [];
