@@ -209,7 +209,28 @@ func decode(data string) (decoded, error) {
 			if p.Rect != image.Rect(0, 0, cfg.Width, cfg.Height) {
 				// a frame smaller than its GIF: read on the GIF's canvas
 				full := image.NewPaletted(image.Rect(0, 0, cfg.Width, cfg.Height), p.Palette)
-				draw.Draw(full, p.Rect, p, p.Rect.Min, draw.Src)
+				// The logical screen's background index (byte 11, checked
+				// by gifFrames) names a global colour, not a frame index.
+				global, _ := cfg.ColorModel.(color.Palette)
+				if bg := int(b[11]); bg < len(global) {
+					background := global[bg]
+					// The frame may mark the background index transparent.
+					if bg < len(p.Palette) {
+						if _, _, _, a := p.Palette[bg].RGBA(); a == 0 {
+							background = p.Palette[bg]
+						}
+					}
+					if index := gifBackground(full, p, background); index != 0 {
+						for i := range full.Pix {
+							full.Pix[i] = index
+						}
+					}
+				}
+				// The frame's indices still name the same colours.
+				for y := p.Rect.Min.Y; y < p.Rect.Max.Y; y++ {
+					dst, src := full.PixOffset(p.Rect.Min.X, y), p.PixOffset(p.Rect.Min.X, y)
+					copy(full.Pix[dst:], p.Pix[src:src+p.Rect.Dx()])
+				}
 				img = full
 			}
 		}
@@ -218,6 +239,48 @@ func decode(data string) (decoded, error) {
 		return decoded{}, fmt.Errorf("its %s can't be read: %w", format, err)
 	}
 	return decoded{img: img, format: format}, nil
+}
+
+// gifBackground adds the background to the frame's palette on the canvas
+// if missing. Only when every slot is in use must the closest colour do.
+func gifBackground(canvas, frame *image.Paletted, bg color.Color) byte {
+	p := canvas.Palette
+	nearest := p.Index(bg)
+	if p[nearest] == bg {
+		return byte(nearest)
+	}
+	if len(p) < 256 {
+		canvas.Palette = append(p, bg)
+		return byte(len(p))
+	}
+	var used [256]bool
+	used[inkIndex(&p)] = true // keep the colour cover will use
+	for _, i := range frame.Pix {
+		used[i] = true
+	}
+	for i, taken := range used {
+		if !taken {
+			p[i] = bg
+			return byte(i)
+		}
+	}
+	// A transparent slot can be closer to a dark background than any
+	// opaque colour. Keep the margins opaque in that case.
+	_, _, _, alpha := bg.RGBA()
+	if _, _, _, a := p[nearest].RGBA(); alpha == 0xffff && a != 0xffff {
+		var opaque color.Palette
+		var indices []byte
+		for i, c := range p {
+			if _, _, _, a := c.RGBA(); a == 0xffff {
+				opaque = append(opaque, c)
+				indices = append(indices, byte(i))
+			}
+		}
+		if len(opaque) > 0 {
+			return indices[opaque.Index(bg)]
+		}
+	}
+	return byte(nearest)
 }
 
 // gifFrames is how many frames GIF b has, read from its blocks without
