@@ -200,3 +200,36 @@ func TestRootUnionFoldedForXAI(t *testing.T) {
 		t.Fatal("another vendor folded before any refusal")
 	}
 }
+
+// A root with properties alone can get the same refusal as a union.
+// Neither the schema nor the rest of the request contains a union key.
+func TestTypelessRootRetry(t *testing.T) {
+	fresh(t)
+	var mu sync.Mutex
+	var got []map[string]any
+	upstream := httptest.NewServer(rootUnionUpstream("OpenAI", &mu, &got))
+	t.Cleanup(upstream.Close)
+	if err := provider.Save(provider.Provider{ID: "relay", Name: "Relay", Key: "k", Models: []string{"m1"}, Responses: upstream.URL + "/v1"}); err != nil {
+		t.Fatal(err)
+	}
+	s := New()
+	const body = `{"model":"relay/m1","stream":false,"store":false,"input":"hi","tools":[{"type":"function","name":"lookup","parameters":{"properties":{"city":{"type":"string"}}}}]}`
+	for i := 0; i < 2; i++ {
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/v1/responses", strings.NewReader(body)))
+		if rec.Code != 200 {
+			t.Fatalf("turn %d: %d %s", i+1, rec.Code, rec.Body)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got) != 3 {
+		t.Fatalf("got %d requests, want initial, retry, then pre-folded", len(got))
+	}
+	for i, q := range got {
+		ps := q["tools"].([]any)[0].(map[string]any)["parameters"].(map[string]any)
+		if (i == 0 && ps["type"] != nil) || (i > 0 && ps["type"] != "object") || ps["properties"].(map[string]any)["city"].(map[string]any)["type"] != "string" {
+			t.Fatalf("request %d: %v", i+1, ps)
+		}
+	}
+}

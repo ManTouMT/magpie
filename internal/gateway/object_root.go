@@ -44,14 +44,16 @@ func (s *Server) foldsRoots(p provider.Provider, model string, proto provider.Pr
 // tools' parameters (a Messages tool's input_schema) have an object root,
 // and whether any was changed.
 func objectRootsBody(proto provider.Protocol, body []byte) ([]byte, bool) {
-	if (proto != provider.Chat && proto != provider.Responses && proto != provider.Anthropic) || !bodyHas(body, `Of"`) {
+	if (proto != provider.Chat && proto != provider.Responses && proto != provider.Anthropic) || (!bodyHas(body, `"tools"`) && !mayEscapeASCII(body)) {
 		return body, false
 	}
 	changed := false
 	// only the tools are read and written again: the conversation beside
 	// them, most of a long request, goes as it came
 	out := rewriteTopMember(body, "tools", func(raw []byte) ([]byte, bool) {
-		if !bytes.Contains(raw, []byte(`Of"`)) || !toolsFold(proto, raw) {
+		// A missing type needs repair even without a union. Check roots
+		// in place before decoding any tools.
+		if !toolsFold(proto, raw) {
 			return nil, false
 		}
 		dec := json.NewDecoder(bytes.NewReader(raw))
