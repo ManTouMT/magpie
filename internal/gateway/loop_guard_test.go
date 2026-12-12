@@ -698,3 +698,41 @@ func TestLoopGuardOff(t *testing.T) {
 		t.Fatalf("let go %v after %d lines", letGo, v.sent.Load())
 	}
 }
+
+func TestLoopBlankPerCall(t *testing.T) {
+	half := strings.Repeat(" ", argsBlankMost/2)
+	for name, format := range map[string]string{
+		"chat":      `{"choices":[{"index":0,"delta":{"tool_calls":[{"index":%d,"function":{"arguments":%q}}]}}]}`,
+		"choices":   `{"choices":[{"index":%d,"delta":{"tool_calls":[{"index":0,"function":{"arguments":%q}}]}}]}`,
+		"messages":  `{"type":"content_block_delta","index":%d,"delta":{"type":"input_json_delta","partial_json":%q}}`,
+		"responses": `{"type":"response.function_call_arguments.delta","output_index":%d,"delta":%q}`,
+		"custom":    `{"type":"response.custom_tool_call_input.delta","output_index":%d,"delta":%q}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			event := func(i int, s string) []byte { return []byte(fmt.Sprintf("data: "+format+"\n\n", i, s)) }
+			var g loopGuard
+			if _, ok := g.feed(append(event(0, half), event(1, half)...)); ok {
+				t.Error("joined two short runs")
+			}
+			g = loopGuard{}
+			g.feed(event(0, half))
+			g.feed(event(1, "x"))
+			if trip, ok := g.feed(event(0, half)); !ok || !trip.blank || trip.window != argsBlankMost {
+				t.Error("parallel call reset blank run")
+			}
+		})
+	}
+}
+
+func TestLoopBlankSameEvent(t *testing.T) {
+	var g loopGuard
+	event := func(s string) []byte {
+		return []byte(fmt.Sprintf(`data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":%q}},{"index":1,"function":{"arguments":"x"}}]}}]}`+"\n\n", s))
+	}
+	if _, ok := g.feed(event(strings.Repeat(" ", argsBlankMost-1) + `\u00`)); ok {
+		t.Fatal("early trip")
+	}
+	if trip, ok := g.feed(event("20")); !ok || !trip.blank {
+		t.Fatal("lost split escape across parallel calls")
+	}
+}

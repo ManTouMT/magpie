@@ -3,6 +3,7 @@ package gateway
 import (
 	"bytes"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -34,7 +35,7 @@ type loopGuard struct {
 	pending []byte // what came of an event not yet whole
 	think   unitRun
 	text    unitRun
-	args    blankRun
+	args    map[argumentKey]blankRun
 	// spoke: the reply has said something the agent acts on, a text or a
 	// call, which a reply asked again would say twice
 	spoke bool
@@ -184,6 +185,38 @@ func hexDigit(c byte) int {
 	return -1
 }
 
+// An argument stream belongs to one call, even when several calls
+// share an event. Only Responses custom input is raw, not JSON text.
+type argumentKey struct {
+	kind          string
+	choice, index int
+	item          string
+}
+
+func argumentIndex(raw []byte) int {
+	n, _ := strconv.Atoi(strings.Trim(string(raw), `"`))
+	return n
+}
+
+// Bound unfinished runs per reply even if no call ever finishes.
+const maxArgumentRuns = 1024
+
+func (g *loopGuard) addArgument(key argumentKey, piece string) bool {
+	run, tracked := g.args[key]
+	if run.add(piece, key.kind != "response.custom_tool_call_input.delta") {
+		return true
+	}
+	if run.n == 0 && !run.esc && run.u == 0 {
+		delete(g.args, key)
+	} else if tracked || len(g.args) < maxArgumentRuns {
+		if g.args == nil {
+			g.args = make(map[argumentKey]blankRun)
+		}
+		g.args[key] = run
+	}
+	return false
+}
+
 // feed reads b, the next of the reply as the agent is sent it.
 func (g *loopGuard) feed(b []byte) (loopTrip, bool) {
 	g.pending = append(g.pending, b...)
@@ -193,10 +226,13 @@ func (g *loopGuard) feed(b []byte) (loopTrip, bool) {
 			break
 		}
 		ev := g.pending[:end]
-		think, text, args, raw := eventSays(ev)
+		blank := false
+		think, text := eventSays(ev, func(key argumentKey, piece string) {
+			blank = blank || g.addArgument(key, piece)
+		})
 		g.pending = g.pending[end:]
-		if args != "" && g.args.add(args, !raw) {
-			return loopTrip{blank: true, window: g.args.n}, true
+		if blank {
+			return loopTrip{blank: true, window: argsBlankMost}, true
 		}
 		if think != "" {
 			if t, ok := g.think.add(think); ok {
@@ -236,14 +272,13 @@ func sseStr(raw []byte) string {
 // eventWords is what one event of a reply says, in any protocol: its
 // reasoning and its text. Calls, starts, stops and usage say nothing here.
 func eventWords(ev []byte) (think, text string) {
-	think, text, _, _ = eventSays(ev)
-	return think, text
+	return eventSays(ev, nil)
 }
 
 // eventSays is eventWords with what the event adds to a tool call's
 // arguments too: JSON text, or a custom tool's input as written (raw).
 // Gemini's calls come whole, never a piece at a time, and aren't read.
-func eventSays(ev []byte) (think, text, args string, rawArgs bool) {
+func eventSays(ev []byte, add func(argumentKey, string)) (think, text string) {
 	if !bodyHas(ev, `delta`) && !bodyHas(ev, `candidates`) {
 		return // most events that aren't content, without reading them
 	}
@@ -289,27 +324,36 @@ func eventSays(ev []byte) (think, text, args string, rawArgs bool) {
 			})
 			switch sseStr(dt) {
 			case "text_delta":
-				return "", sseStr(tx), "", false
+				return "", sseStr(tx)
 			case "thinking_delta":
-				return sseStr(th), "", "", false
+				return sseStr(th), ""
 			case "input_json_delta":
-				return "", "", sseStr(pj), false
+				if add != nil {
+					add(argumentKey{kind: typ, index: argumentIndex(memberOrNil(raw, "index"))}, sseStr(pj))
+				}
+				return
 			}
 		}
 		return
 	case "response.output_text.delta": // Responses
-		return "", sseStr(deltaRaw), "", false
+		return "", sseStr(deltaRaw)
 	case "response.reasoning_text.delta", "response.reasoning_summary_text.delta":
-		return sseStr(deltaRaw), "", "", false
-	case "response.function_call_arguments.delta":
-		return "", "", sseStr(deltaRaw), false
-	case "response.custom_tool_call_input.delta":
-		return "", "", sseStr(deltaRaw), true
+		return sseStr(deltaRaw), ""
+	case "response.function_call_arguments.delta", "response.custom_tool_call_input.delta":
+		if add != nil {
+			idx := memberOrNil(raw, "output_index")
+			key := argumentKey{kind: typ, index: argumentIndex(idx)}
+			if len(idx) == 0 {
+				key.item = sseStr(memberOrNil(raw, "item_id"))
+			}
+			add(key, sseStr(deltaRaw))
+		}
+		return
 	case "":
 	default:
 		return
 	}
-	var argBuf strings.Builder
+
 	var thFirst, txFirst string
 	var thBuf, txBuf strings.Builder
 	addTh := func(s string) {
@@ -371,10 +415,11 @@ func eventSays(ev []byte) (think, text, args string, rawArgs bool) {
 				}
 				return true
 			})
-			if calls = trimJSON(calls); len(calls) >= 2 && calls[0] == '[' {
+			if calls = trimJSON(calls); add != nil && len(calls) >= 2 && calls[0] == '[' {
+				choice := argumentIndex(memberOrNil(el, "index"))
 				eachElement(calls, func(c []byte) bool {
 					if fn := trimJSON(memberOrNil(c, "function")); len(fn) >= 2 && fn[0] == '{' {
-						argBuf.WriteString(sseStr(memberOrNil(fn, "arguments")))
+						add(argumentKey{kind: "chat", choice: choice, index: argumentIndex(memberOrNil(c, "index"))}, sseStr(memberOrNil(fn, "arguments")))
 					}
 					return true
 				})
@@ -443,7 +488,7 @@ func eventSays(ev []byte) (think, text, args string, rawArgs bool) {
 	} else {
 		text = txFirst
 	}
-	return think, text, argBuf.String(), false
+	return think, text
 }
 
 // cmpStr is the first of a and b that isn't empty: a Chat delta carries
