@@ -274,40 +274,7 @@ func relocateClaudeProject(root, target string, in ClaudeRelocation) (ClaudeRelo
 	if _, err := os.Lstat(dest); !errors.Is(err, os.ErrNotExist) {
 		return out, errors.New("target Claude project storage already exists; nothing was changed")
 	}
-	transform := func(rel string, b []byte) ([]byte, bool, error) {
-		main := filepath.Dir(rel) == "." && strings.HasSuffix(rel, ".jsonl")
-		// a subagent's, at any depth in its session's subagents/ (a
-		// workflow's agents in workflows/<run>/), as eachCCFile lists them
-		_, inSubs := ccSubagentSession(filepath.Join(source, rel))
-		sub := !main && inSubs && strings.HasSuffix(rel, ".jsonl") &&
-			(filepath.Base(filepath.Dir(rel)) == "subagents" || strings.HasPrefix(filepath.Base(rel), "agent-"))
-		if main || sub {
-			next, found, err := relocateClaudeJSONL(b, in.From, in.To, main)
-			if err != nil {
-				return nil, false, fmt.Errorf("%s: %w", rel, err)
-			}
-			if main && !found {
-				return nil, false, fmt.Errorf("%s has no project cwd; cannot safely relocate it", rel)
-			}
-			return next, main, nil
-		}
-		if rel == "sessions-index.json" {
-			// WSL indexes contain Linux paths, not the host's UNC paths.
-			indexSource, indexDest := source, dest
-			if in.WSL != "" {
-				volume := filepath.VolumeName(root)
-				if volume == "" {
-					return nil, false, errors.New("cannot resolve the WSL index's Linux path")
-				}
-				linuxRoot := filepath.ToSlash(strings.TrimPrefix(root, volume))
-				indexSource = path.Join(linuxRoot, "projects", from)
-				indexDest = path.Join(linuxRoot, "projects", to)
-			}
-			next, err := relocateClaudeIndex(b, indexSource, indexDest, in.From, in.To)
-			return next, false, err
-		}
-		return b, false, nil
-	}
+	// Validate the entire tree before the session scanner can follow directory links.
 	var files []relocationFile
 	hash := sha256.New()
 	fmt.Fprintf(hash, "%q %q %q %q\n", root, in.From, in.To, in.WSL)
@@ -333,27 +300,66 @@ func relocateClaudeProject(root, target string, in ClaudeRelocation) (ClaudeRelo
 		if fi.IsDir() {
 			return nil
 		}
-		b, err := os.ReadFile(p)
-		if err != nil {
-			return err
-		}
-		hash.Write(b)
-		out.Files++
-		out.Bytes += int64(len(b))
-		_, main, err := transform(rel, b)
-		if err != nil {
-			return err
-		}
-		if main {
-			out.Sessions++
-		}
-		if in.Token != "" {
-			files = append(files, relocationFile{rel, fi.ModTime(), fi.Mode().Perm()})
-		}
+		files = append(files, relocationFile{rel, fi.ModTime(), fi.Mode().Perm()})
 		return nil
 	})
 	if err != nil {
 		return out, err
+	}
+
+	// Use the session scanner's layout, including archived transcripts.
+	// A present entry is true for a main session and false for a subagent.
+	transcripts := make(map[string]bool)
+	eachCCFile("claude", source, everySession, func(dir, name, _ string, main bool) {
+		transcripts[filepath.Join(dir, name)] = main
+	})
+	transform := func(rel string, b []byte) ([]byte, bool, error) {
+		if main, ok := transcripts[filepath.Join(source, rel)]; ok {
+			next, found, err := relocateClaudeJSONL(b, in.From, in.To, main)
+			if err != nil {
+				return nil, false, fmt.Errorf("%s: %w", rel, err)
+			}
+			if main && !found {
+				// User folders can also contain non-session JSONL metadata.
+				if filepath.Dir(rel) != "." {
+					return b, false, nil
+				}
+				return nil, false, fmt.Errorf("%s has no project cwd; cannot safely relocate it", rel)
+			}
+			return next, main, nil
+		}
+		if rel == "sessions-index.json" {
+			// WSL indexes contain Linux paths, not the host's UNC paths.
+			indexSource, indexDest := source, dest
+			if in.WSL != "" {
+				volume := filepath.VolumeName(root)
+				if volume == "" {
+					return nil, false, errors.New("cannot resolve the WSL index's Linux path")
+				}
+				linuxRoot := filepath.ToSlash(strings.TrimPrefix(root, volume))
+				indexSource = path.Join(linuxRoot, "projects", from)
+				indexDest = path.Join(linuxRoot, "projects", to)
+			}
+			next, err := relocateClaudeIndex(b, indexSource, indexDest, in.From, in.To)
+			return next, false, err
+		}
+		return b, false, nil
+	}
+	for _, f := range files {
+		b, err := os.ReadFile(filepath.Join(source, f.name))
+		if err != nil {
+			return out, err
+		}
+		hash.Write(b)
+		out.Files++
+		out.Bytes += int64(len(b))
+		_, main, err := transform(f.name, b)
+		if err != nil {
+			return out, err
+		}
+		if main {
+			out.Sessions++
+		}
 	}
 	if out.Sessions == 0 {
 		return out, errors.New("no Claude Code sessions found in this project")

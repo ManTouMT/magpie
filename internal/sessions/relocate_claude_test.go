@@ -203,3 +203,123 @@ func TestClaudeProjectName(t *testing.T) {
 		t.Fatal("encoding collision accepted")
 	}
 }
+
+func TestClaudeRelocationNestedMainTranscripts(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		want int
+	}{
+		{"mixed", 2},
+		{"nested-only", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, source, in := relocationFixture(t)
+			const id = "22222222-2222-4222-8222-222222222222"
+			dir := filepath.Join("archive", "2026")
+			main := filepath.Join(dir, id+".jsonl")
+			agent := filepath.Join(dir, id, "subagents", "workflows", "run", "agent-a.jsonl")
+			result := filepath.Join(dir, id, "tool-results", "result.jsonl")
+			rows := []string{main, agent}
+			if tc.name == "nested-only" {
+				if err := os.Rename(filepath.Join(source, mgCC+".jsonl"), filepath.Join(root, "aside.jsonl")); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				rows = append(rows, mgCC+".jsonl")
+			}
+			b, err := json.Marshal(map[string]any{
+				"type": "user", "cwd": in.From, "sessionId": id,
+				"message": map[string]string{"content": "Archived path: " + in.From},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, rel := range []string{main, agent, result} {
+				p := filepath.Join(source, rel)
+				if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, b, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ageRelocation(t, source)
+			preview, err := relocateClaudeProject(root, in.To, in)
+			if err != nil || preview.Sessions != tc.want || preview.Token == "" {
+				t.Fatalf("preview %+v: %v, want %d sessions", preview, err, tc.want)
+			}
+			in.Token = preview.Token
+			out, err := relocateClaudeProject(root, in.To, in)
+			if err != nil || out.Sessions != tc.want {
+				t.Fatalf("commit %+v: %v, want %d sessions", out, err, tc.want)
+			}
+			name, _ := claudeProjectName(in.To)
+			dest := filepath.Join(root, "projects", name)
+			if got, err := os.ReadFile(filepath.Join(dest, result)); err != nil || string(got) != string(b) {
+				t.Fatalf("tool result changed or missing: %s, %v", got, err)
+			}
+			for _, rel := range rows {
+				got, err := os.ReadFile(filepath.Join(dest, rel))
+				if err != nil {
+					t.Fatal(err)
+				}
+				var row struct {
+					Cwd     string
+					Message struct{ Content string }
+				}
+				if err := json.Unmarshal(got, &row); err != nil || row.Cwd != in.To || !strings.Contains(row.Message.Content, in.From) {
+					t.Fatalf("%s: unexpected transcript %s, %v", rel, got, err)
+				}
+			}
+		})
+	}
+}
+
+func TestClaudeRelocationNestedSymlink(t *testing.T) {
+	root, source, in := relocationFixture(t)
+	dir := filepath.Join(source, "archive")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(in.To, filepath.Join(dir, "linked")); err != nil {
+		t.Skip(err)
+	}
+	ageRelocation(t, source)
+	if _, err := relocateClaudeProject(root, in.To, in); err == nil || !strings.Contains(err.Error(), "symbolic link") {
+		t.Fatalf("expected symbolic link rejection, got %v", err)
+	}
+	// eachCCFile caches directory listings, unlike WalkDir.
+	directoryCache.Lock()
+	_, scanned := directoryCache.entries[source]
+	directoryCache.Unlock()
+	if scanned {
+		t.Fatal("session scanner ran before symlink rejection")
+	}
+}
+
+func TestClaudeRelocationNestedMetadata(t *testing.T) {
+	root, source, in := relocationFixture(t)
+	rel := filepath.Join("archive", "metadata.jsonl")
+	p := filepath.Join(source, rel)
+	if err := os.Mkdir(filepath.Dir(p), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const metadata = "{ \"label\": \"archive\" }\r\n{\"count\":1}\n"
+	if err := os.WriteFile(p, []byte(metadata), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ageRelocation(t, source)
+	preview, err := relocateClaudeProject(root, in.To, in)
+	if err != nil || preview.Sessions != 1 || preview.Token == "" {
+		t.Fatalf("preview %+v: %v", preview, err)
+	}
+	in.Token = preview.Token
+	out, err := relocateClaudeProject(root, in.To, in)
+	if err != nil || out.Sessions != 1 || out.Backup == "" {
+		t.Fatalf("commit %+v: %v", out, err)
+	}
+	name, _ := claudeProjectName(in.To)
+	if got, err := os.ReadFile(filepath.Join(root, "projects", name, rel)); err != nil || string(got) != metadata {
+		t.Fatalf("metadata changed or missing: %q, %v", got, err)
+	}
+}
