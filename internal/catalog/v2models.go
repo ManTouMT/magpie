@@ -262,6 +262,24 @@ func readV2() map[string]v2Provider {
 	return m
 }
 
+func (p v2Provider) hasRequestedKind() bool {
+	for _, m := range p.Models {
+		if slices.Contains(v2Kinds, m.Type) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasV2Models(providers map[string]v2Provider) bool {
+	for _, p := range providers {
+		if p.hasRequestedKind() {
+			return true
+		}
+	}
+	return false
+}
+
 // addV2 gives each provider of the v1 catalog all the v2 embedding and
 // decision models it lacks, and a price to one it lists without any. One
 // added outputs its kind ("embedding", "decision") whatever v2 says (it
@@ -274,11 +292,7 @@ func addV2(all map[string]mdProvider, v2 map[string]v2Provider) {
 	for pid, p := range v2 {
 		have, ok := all[pid]
 		if !ok {
-			kinds := false
-			for _, x := range p.Models {
-				kinds = kinds || slices.Contains(v2Kinds, x.Type)
-			}
-			if !kinds {
+			if !p.hasRequestedKind() {
 				continue
 			}
 			have = mdProvider{ID: pid, Name: p.Name}
@@ -341,7 +355,7 @@ func syncV2(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	var probe map[string]v2Provider
-	if err := json.Unmarshal(b, &probe); err != nil || len(probe) == 0 {
+	if err := json.Unmarshal(b, &probe); err != nil || !hasV2Models(probe) {
 		return false, fmt.Errorf("models.dev v2: unexpected payload")
 	}
 	changed, err := keepFetched(V2Path(), b)
