@@ -278,13 +278,13 @@ func Post(channel string, m Message) (Message, error) {
 		if err != nil {
 			return err
 		}
+		if m.ReplyTo > f.Seq {
+			return fmt.Errorf("there is no message %d in %s to reply to: its last is %d", m.ReplyTo, name, f.Seq)
+		}
 		if !ok {
 			if err := room(); err != nil {
 				return err
 			}
-		}
-		if m.ReplyTo > f.Seq {
-			return fmt.Errorf("there is no message %d in %s to reply to: its last is %d", m.ReplyTo, name, f.Seq)
 		}
 		f.Seq++
 		m.ID, m.At = f.Seq, now().UTC().Truncate(time.Second)

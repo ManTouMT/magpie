@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -143,7 +144,20 @@ func TestChannelsBound(t *testing.T) {
 	if _, err := Post("one-more", Message{Text: "x"}); err == nil {
 		t.Fatal("a channel past the bound while none is quiet")
 	}
-	now = func() time.Time { return start.Add(IdleFor + time.Hour) }
+	now = func() time.Time { return start.Add(2*IdleFor - time.Minute) }
+	before, err := List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Post("typo", Message{Text: "reply", ReplyTo: 1}); err == nil || !strings.Contains(err.Error(), "no message 1") {
+		t.Fatalf("reply to a missing message: %v", err)
+	}
+	if after, err := List(); err != nil || !slices.Equal(before, after) {
+		t.Fatalf("rejected reply changed channels: %d -> %d, %v", len(before), len(after), err)
+	}
+	if p, err := Read("old", 0, 10); err != nil || texts(p.Messages) != "first" {
+		t.Fatalf("idle channel after rejection: %+v %v", p, err)
+	}
 	post(t, "one-more", "x")
 	if _, err := os.Stat(filepath.Join(dir, "old.json")); !os.IsNotExist(err) {
 		t.Fatalf("the quiet channel is still there: %v", err)
