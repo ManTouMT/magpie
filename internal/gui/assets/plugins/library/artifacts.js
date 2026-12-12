@@ -25,8 +25,15 @@ function artifactsPage() {
     if (!web || !u) return u;
     try {
       const base = window.bootPrefs?.artifactWebBase;
-      if (!remotePage && (!base || new URL(base).origin !== location.origin)) return u;
-      const x = new URL(u); return location.origin + x.pathname + x.search + x.hash;
+      let configured;
+      if (base) { try { configured = new URL(base); } catch {} }
+      const same = configured?.origin === location.origin;
+      if (!remotePage && !same) return u;
+      // A proxy may mount the Web UI below /. Prefer an explicit path
+      // on this origin, otherwise use the directory serving the page.
+      const prefix = same && configured.pathname !== "/" ? configured.pathname : new URL(".", document.baseURI).pathname;
+      const x = new URL(u);
+      return location.origin + prefix.replace(/\/+$/, "") + x.pathname + x.search + x.hash;
     } catch { return u; }
   };
   const here = (a) => ({ ...a, url: at(a.url), versions: (a.versions || []).map((v) => ({ ...v, url: at(v.url) })) });
