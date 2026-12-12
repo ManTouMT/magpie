@@ -14936,11 +14936,12 @@ function familyWindows(ws) {
   if (!ws?.some((w) => w.family)) return ws;
   const fams = new Map();
   for (const w of ws) {
-    const k = w.family ? "f:" + w.family : "w:" + fams.size;
+    // The all-accounts strip keeps a separate allowance for each plan.
+    const k = w.family ? JSON.stringify([w.family, w.plan]) : fams.size;
     if (!fams.has(k)) fams.set(k, []);
     fams.get(k).push(w);
   }
-  if (fams.size === ws.length) return ws;
+  if (fams.size === ws.length && !ws.some((w) => w.plan != null)) return ws;
   const soon = (w) => (w.resetsAt ? new Date(w.resetsAt).getTime() : Infinity);
   const out = [];
   for (const tiers of fams.values()) {
@@ -14949,7 +14950,7 @@ function familyWindows(ws) {
     out.push({ ...top, name: top.family, tiers });
   }
   const rank = (w) => (w.tiers && FAMILY_FIRST.includes(w.name) ? FAMILY_FIRST.indexOf(w.name) : FAMILY_FIRST.length);
-  return out.map((w, i) => [w, i]).sort(([a, i], [b, j]) => rank(a) - rank(b) || i - j).map(([w]) => w);
+  return out.sort((a, b) => rank(a) - rank(b));
 }
 // poolWindows: an account's windows one row a pool, where models share one
 // allowance (Antigravity's Gemini, Claude & GPT): the pool's 5-hour window
