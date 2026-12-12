@@ -352,6 +352,8 @@ type Request struct {
 	// (render). A stream still carries them: the loop guard reads a
 	// stream as the client is sent it, and would miss a loop it isn't sent.
 	hideThoughts bool
+	// Preserve native budget and field presence across the generic effort mapping.
+	geminiThinking *gThinking
 
 	// strictSaid has a Chat request's tools say strict as each is set,
 	// false included, as OpenCode's own do: Zen's free tier

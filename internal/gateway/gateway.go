@@ -12942,6 +12942,9 @@ func buildFor(p provider.Provider, proto provider.Protocol, r *Request, model st
 		c.signer = p.ID
 		r = &c
 	}
+	if proto == provider.Gemini {
+		return buildGeminiFor(p, r, model)
+	}
 	out, err := build(proto, r, model, buildHost(p), p.RejectsTemperature(model))
 	if err == nil && proto == provider.Responses {
 		// Mistral's takes only the values its schema has room for

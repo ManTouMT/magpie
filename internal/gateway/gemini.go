@@ -7,7 +7,10 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
+
+	"github.com/yetone/magpie/internal/provider"
 )
 
 // ---- Google Gemini API (client side) ----------------------------------------
@@ -98,7 +101,7 @@ type gRequest struct {
 type gThinking struct {
 	ThinkingBudget  *int   `json:"thinkingBudget,omitempty"`
 	ThinkingLevel   string `json:"thinkingLevel,omitempty"`
-	IncludeThoughts bool   `json:"includeThoughts,omitempty"`
+	IncludeThoughts *bool  `json:"includeThoughts,omitempty"`
 }
 
 // effort is the reasoning the thinkingConfig asks for: its level, else its
@@ -138,9 +141,31 @@ func geminiBodyEffort(body []byte) string {
 // {parts:[{text}]}. droid sends no stream field; Factory answers SSE either
 // way, and a client that asked for JSON is given it after the fact.
 func buildGemini(r *Request, model string) ([]byte, error) {
+	return buildGeminiFor(provider.Provider{}, r, model)
+}
+
+func buildGeminiFor(p provider.Provider, r *Request, model string) ([]byte, error) {
 	req, err := geminiRequest(r, model, "gemini")
 	if err != nil {
 		return nil, err
+	}
+	// Native Gemini 4 budgets have meanings the generic effort loses:
+	// zero asks for the lowest level and -1 leaves the choice to the model.
+	if tc := r.geminiThinking; tc != nil && tc.ThinkingBudget != nil && geminiGeneration(strings.ToLower(model)) >= 4 {
+		config := map[string]any{"thinkingBudget": json.Number(strconv.Itoa(*tc.ThinkingBudget))}
+		if tc.ThinkingLevel != "" {
+			config["thinkingLevel"] = tc.ThinkingLevel
+		}
+		if tc.IncludeThoughts != nil {
+			config["includeThoughts"] = *tc.IncludeThoughts
+		}
+		budgetAsLevel(p, strings.ToLower(model), config, "thinkingLevel")
+		gen, ok := req["generationConfig"].(map[string]any)
+		if !ok {
+			gen = map[string]any{}
+			req["generationConfig"] = gen
+		}
+		gen["thinkingConfig"] = config
 	}
 	req["model"] = model
 	return marshalBody(req, "")
@@ -284,7 +309,8 @@ func parseGemini(body []byte) (*Request, error) {
 		if tc := gc.ThinkingConfig; tc != nil {
 			r.Effort = tc.effort()
 			r.Thinking = r.Effort != ""
-			r.hideThoughts = !tc.IncludeThoughts
+			r.hideThoughts = tc.IncludeThoughts == nil || !*tc.IncludeThoughts
+			r.geminiThinking = tc
 		}
 		// the size and shape of the image asked for, which only an
 		// upstream that speaks Gemini takes (#3820)

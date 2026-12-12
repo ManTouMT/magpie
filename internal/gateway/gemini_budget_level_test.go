@@ -281,15 +281,37 @@ func TestGemini4BudgetAsLevel(t *testing.T) {
 func TestGemini4WholeSentNoBudget(t *testing.T) {
 	u := &budgetUp{}
 	s := budgetServe(t, u)
-	for _, tc := range []string{`{"thinkingBudget":0}`, `{"thinkingBudget":8192}`, `{"includeThoughts":true,"thinkingBudget":-1}`} {
-		rec := httptest.NewRecorder()
-		s.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/v1beta/models/gv/gemini-4-argon:generateContent",
-			strings.NewReader(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"generationConfig":{"thinkingConfig":`+tc+`}}`)))
-		if rec.Code != http.StatusOK {
-			t.Fatalf("%s: %d %s", tc, rec.Code, rec.Body)
-		}
-		if got := gemini4Thinking(u.last(t).body); got["thinkingBudget"] != nil {
-			t.Errorf("%s: sent %v", tc, got)
+	for _, c := range []struct {
+		config string
+		level  string
+	}{
+		{`"thinkingBudget":8192`, "medium"},
+		{`"thinkingBudget":0`, "low"},
+		{`"thinkingBudget":-1`, ""},
+		{`"thinkingBudget":0,"thinkingLevel":"high"`, "high"},
+	} {
+		for _, include := range []string{"true", "false", ""} {
+			tc := "{" + c.config
+			want := map[string]any{}
+			if c.level != "" {
+				want["thinkingLevel"] = c.level
+			}
+			if include != "" {
+				tc += `,"includeThoughts":` + include
+				want["includeThoughts"] = include == "true"
+			}
+			tc += "}"
+			for _, method := range []string{"streamGenerateContent?alt=sse", "generateContent"} {
+				rec := httptest.NewRecorder()
+				s.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/v1beta/models/gv/gemini-4-argon:"+method,
+					strings.NewReader(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"generationConfig":{"thinkingConfig":`+tc+`}}`)))
+				if rec.Code != http.StatusOK {
+					t.Fatalf("%s: %d %s", tc, rec.Code, rec.Body)
+				}
+				if got := gemini4Thinking(u.last(t).body); !sameThinking(got, want) {
+					t.Errorf("%s %s: got %v, want %v", method, tc, got, want)
+				}
+			}
 		}
 	}
 }
