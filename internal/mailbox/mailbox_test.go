@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -254,4 +255,46 @@ func TestConcurrentPosts(t *testing.T) {
 	if json.Unmarshal(b, &f) != nil || f.Seq != 20 {
 		t.Fatalf("file: %s", b)
 	}
+}
+
+func TestWaitAfterEviction(t *testing.T) {
+	fresh(t)
+	ctx := context.Background()
+	old := post(t, "build", "old")
+	if p, err := Wait(ctx, "build", old.ID, 10, 0); err != nil || p.Restarted || p.Next != old.ID || len(p.Messages) != 0 {
+		t.Fatalf("unchanged channel: %+v %v", p, err)
+	}
+	if err := os.Remove(path("build")); err != nil {
+		t.Fatal(err)
+	}
+	timeout, err := Wait(ctx, "build", old.ID, 10, 0)
+	if err != nil || !timeout.Restarted || timeout.Next != 0 || len(timeout.Messages) != 0 {
+		t.Errorf("timeout while missing: %+v %v", timeout, err)
+	}
+	post(t, "build", "new")
+	if p, err := Wait(ctx, "build", timeout.Next, 10, 0); err != nil || p.Restarted || p.Next != 1 || texts(p.Messages) != "new" {
+		t.Fatalf("retry: %+v %v", p, err)
+	}
+}
+
+func TestWaitRecreatedWhileWaiting(t *testing.T) {
+	fresh(t)
+	was := changed
+	defer func() { changed = was }()
+	synctest.Test(t, func(t *testing.T) {
+		old := post(t, "build", "old")
+		if err := os.Remove(path("build")); err != nil {
+			t.Fatal(err)
+		}
+		// Let Wait see the missing channel before the first post wakes it.
+		time.AfterFunc(time.Second, func() {
+			if _, err := Post("build", Message{Text: "new"}); err != nil {
+				t.Error(err)
+			}
+		})
+		p, err := Wait(context.Background(), "build", old.ID, 10, time.Minute)
+		if err != nil || !p.Restarted || p.Next != 1 || texts(p.Messages) != "new" {
+			t.Fatalf("recreated during wait: %+v %v", p, err)
+		}
+	})
 }

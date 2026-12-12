@@ -262,7 +262,11 @@ func mailboxChannels(cs []mailbox.Channel) string {
 func mailboxPage(channel string, p mailbox.Page, waited bool) string {
 	var b strings.Builder
 	if p.Restarted {
-		fmt.Fprintf(&b, "The cursor was past %s's last message: the channel was begun again, and is read from its start.\n", channel)
+		if len(p.Messages) == 0 {
+			fmt.Fprintf(&b, "The previous cursor is no longer valid for %s: starting from 0.\n", channel)
+		} else {
+			fmt.Fprintf(&b, "The cursor was past %s's last message: the channel was begun again, and is read from its start.\n", channel)
+		}
 	}
 	if p.Dropped > 0 {
 		fmt.Fprintf(&b, "%d messages after the cursor were let go before they were read: a channel keeps its last %d.\n", p.Dropped, mailbox.KeptMost)

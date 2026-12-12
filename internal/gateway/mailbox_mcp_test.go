@@ -146,6 +146,10 @@ func TestMailboxMCPWait(t *testing.T) {
 	case <-time.After(40 * time.Second):
 		t.Fatal("the wait never ended")
 	}
+	said, isErr, sc = mailboxCall(t, h, mailboxWaitTool, `{"channel":"gone","since":1,"timeout":"1"}`, "")
+	if isErr || sc["next"] != float64(0) || !strings.Contains(said, "since 0") || strings.Contains(said, "was begun again") {
+		t.Fatalf("missing channel wait: %q %v", said, sc)
+	}
 }
 
 // What a call can't do is said as the tool's error, and nothing is kept:

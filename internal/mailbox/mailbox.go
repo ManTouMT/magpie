@@ -91,8 +91,8 @@ type Page struct {
 	// they were read (the channel keeps its last KeptMost).
 	Dropped int64 `json:"dropped,omitempty"`
 	// Restarted is true when the cursor was past the channel's last
-	// message: the channel was let go and begun again, and the page is
-	// read from its start.
+	// message or Wait observed the channel missing with a positive
+	// cursor, so reading restarts from the start.
 	Restarted bool `json:"restarted,omitempty"`
 }
 
@@ -422,25 +422,33 @@ func Wait(ctx context.Context, channel string, since int64, limit int, d time.Du
 	// looked for every so often
 	tick := time.NewTicker(pollEvery)
 	defer tick.Stop()
+	var restarted bool
 	for {
 		mu.Lock()
 		ch := changed
 		mu.Unlock()
 		var f file
-		if err := locked(func() error { f, _, err = load(name); return err }); err != nil {
+		var ok bool
+		if err := locked(func() error { f, ok, err = load(name); return err }); err != nil {
 			return Page{}, err
 		}
 		if since < 0 {
 			since = f.Seq
 		}
-		if p := page(f, since, limit); len(p.Messages) > 0 {
+		// A new channel can reach the old cursor before the next poll.
+		if !ok && since > 0 {
+			since, restarted = 0, true
+		}
+		p := page(f, since, limit)
+		p.Restarted = p.Restarted || restarted
+		if len(p.Messages) > 0 {
 			return p, nil
 		}
 		select {
 		case <-ch:
 		case <-tick.C:
 		case <-t.C:
-			return Page{Messages: []Message{}, Next: since}, nil
+			return p, nil
 		case <-ctx.Done():
 			return Page{}, ctx.Err()
 		}
