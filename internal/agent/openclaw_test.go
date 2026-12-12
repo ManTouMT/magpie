@@ -257,6 +257,51 @@ func TestOpenClaw(t *testing.T) {
 	}
 }
 
+func TestOpenClawKeepsExistingModels(t *testing.T) {
+	const existing = "magpie/kimi/k2"
+	const added = "magpie/kimi/k2.5-vision"
+	home, path := openClawHomeWith(t, `{"agents":{"defaults":{"model":"native/start","models":{
+		"magpie/kimi/k2": {}, "magpie/other/chat": {"alias":"Chat"}
+	}}}}`)
+	models := func() any {
+		return openClawAt_(openClawParse(t, path), "agents", "defaults", "models")
+	}
+	before := models()
+	for _, ref := range []string{added, existing, added, added} {
+		if err := openClaw(home).Pick("model", ref); err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]any{existing: map[string]any{}, "magpie/other/chat": map[string]any{"alias": "Chat"}}
+		if ref == added {
+			want[added] = map[string]any{}
+		}
+		if got := models(); !reflect.DeepEqual(got, want) {
+			t.Errorf("after picking %s: got %v, want %v", ref, got, want)
+		}
+	}
+	if err := openClaw(home).Disconnect(); err != nil {
+		t.Fatal(err)
+	}
+	if got := models(); !reflect.DeepEqual(got, before) {
+		t.Errorf("after disconnect: got %v, want %v", got, before)
+	}
+}
+
+// Picking an existing ref doesn't make it magpie's, even when it has no alias.
+func TestOpenClawDisconnectKeepsPickedModel(t *testing.T) {
+	home, path := openClawHomeWith(t, `{"agents":{"defaults":{"model":"native/start","models":{"magpie/kimi/k2":{}}}}}`)
+	before := openClawParse(t, path)
+	if err := openClaw(home).Pick("model", "magpie/kimi/k2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := openClaw(home).Disconnect(); err != nil {
+		t.Fatal(err)
+	}
+	if got := openClawParse(t, path); !reflect.DeepEqual(got, before) {
+		t.Errorf("after disconnect: got %v, want %v", got, before)
+	}
+}
+
 // openClawLabel is the name agents' lists give the model of that id as
 // OpenClaw is told them (provider.LabelsFor), the one the gateway's
 // /v1/models says as magpie_label, which must not be the id itself.

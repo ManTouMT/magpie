@@ -307,8 +307,24 @@ type openClawWas struct {
 	// Made are the key paths of objects that weren't there before magpie,
 	// and, ending in [], of the allow lists magpie added magpie/* to
 	Made []string `json:"made,omitempty"`
+	// Added is the one ref magpie added to agents.defaults.models.
+	Added string `json:"added,omitempty"`
 	// File: the file wasn't there before magpie
 	File bool `json:"file,omitempty"`
+}
+
+// dropRef gives back only the entry magpie added, if still empty and no
+// longer picked. An empty entry by the same provider can be the user's.
+func (w *openClawWas) dropRef(c gjson.Result, keep string) []string {
+	if w.Added == "" || w.Added == keep {
+		return nil
+	}
+	path := openClawModels + "." + openClawKey(w.Added)
+	w.Added = ""
+	if v := c.Get(path); v.IsObject() && len(v.Map()) == 0 {
+		return []string{path}
+	}
+	return nil
 }
 
 // madeAllows records the allow lists set widens (openClawWiden) as made
@@ -382,10 +398,8 @@ func openClawAt(at place) *Agent {
 	}
 	// wire writes magpie's provider and its models, the user's own keys in
 	// it left as they are, and with model, if given, makes it the primary;
-	// it writes nothing when the file has it all already. made is what
-	// magpie made before (openClawWas.Made), for the allow lists
-	// (openClawWiden).
-	wire := func(c gjson.Result, model string, made []string) ([]edit.KV, []string) {
+	// it writes nothing when the file has it all already.
+	wire := func(c gjson.Result, model string, was *openClawWas) ([]edit.KV, []string) {
 		var set []edit.KV
 		var del []string
 		p := c.Get(openClawProvider)
@@ -404,7 +418,7 @@ func openClawAt(at place) *Agent {
 		if !sameJSON(p.Get("models").Raw, want) {
 			set = append(set, edit.KV{Path: openClawProvider + ".models", Value: want})
 		}
-		set = append(set, openClawWiden(c, made, model != "")...)
+		set = append(set, openClawWiden(c, was.Made, model != "")...)
 		if model == "" {
 			return set, del
 		}
@@ -417,16 +431,11 @@ func openClawAt(at place) *Agent {
 		} else if m.String() != ref || m.Type != gjson.String {
 			set = append(set, edit.KV{Path: openClawModel, Value: ref})
 		}
-		// as `openclaw models set` does; the ref of a model magpie put
-		// there before goes, as it had nothing of the user's in it
+		// as `openclaw models set` does
+		del = was.dropRef(c, ref)
 		if ms := c.Get(openClawModels); ms.IsObject() {
-			ms.ForEach(func(k, v gjson.Result) bool {
-				if prefixed(k.String()) && k.String() != ref && v.IsObject() && len(v.Map()) == 0 {
-					del = append(del, openClawModels+"."+openClawKey(k.String()))
-				}
-				return true
-			})
 			if !ms.Get(openClawKey(ref)).Exists() {
+				was.Added = ref
 				set = append(set, edit.KV{Path: openClawModels + "." + openClawKey(ref), Value: map[string]any{}})
 			}
 		}
@@ -470,14 +479,7 @@ func openClawAt(at place) *Agent {
 		default:
 			set = append(set, edit.KV{Path: openClawModel, Value: was.Model})
 		}
-		if ms := c.Get(openClawModels); ms.IsObject() {
-			ms.ForEach(func(k, v gjson.Result) bool {
-				if prefixed(k.String()) && v.IsObject() && len(v.Map()) == 0 {
-					del = append(del, openClawModels+"."+openClawKey(k.String()))
-				}
-				return true
-			})
-		}
+		del = append(del, was.dropRef(c, "")...)
 		for _, path := range openClawAllows(c) {
 			allow := c.Get(path)
 			if !allow.IsArray() || !slices.Contains(was.Made, path+"[]") {
@@ -549,7 +551,7 @@ func openClawAt(at place) *Agent {
 				was.Made = append(was.Made, k)
 			}
 		}
-		set, del := wire(c, model, was.Made)
+		set, del := wire(c, model, &was)
 		was.madeAllows(set)
 		b, _ := json.Marshal(was)
 		stash(map[string]string{keyWas: string(b)})
@@ -574,7 +576,7 @@ func openClawAt(at place) *Agent {
 			b := stashShared()[keyWas]
 			var was openClawWas
 			json.Unmarshal([]byte(b), &was)
-			set, del := wire(c, "", was.Made)
+			set, del := wire(c, "", &was)
 			if b == "" {
 				set = slices.DeleteFunc(set, func(kv edit.KV) bool { return strings.HasSuffix(kv.Path, ".modelPolicy.allow") })
 			} else if was.madeAllows(set) {
