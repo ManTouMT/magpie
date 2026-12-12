@@ -85,6 +85,10 @@ clone a working tree or synchronize arbitrary files.
   on X). Only a day inside the window, two days of room left for the
   owner's time zone, goes here when the server no longer lists it
   (`TestOtherComputersDaysPastTheWindowStay`).
+  Uploads revisit yesterday and today, starting earlier if the last scan
+  began earlier and failed or the last completed upload predates yesterday.
+  A missing `usageState.ScanFrom` starts at the window boundary. The
+  `Sent` hashes skip unchanged days even after a partial upload.
   A day also carries `served`, the rids of the calls a plugin listed as its
   own (`usage.ServedDays`, plugins#1835); a day older than yesterday whose
   list changed is put again (`usageState.Served`,

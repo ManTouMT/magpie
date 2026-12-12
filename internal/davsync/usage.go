@@ -49,10 +49,11 @@ type usageState struct {
 	Sent map[string]string `json:"sent,omitempty"`
 	// Got are the other computers' files brought in, each at the version listed
 	Got map[string]string `json:"got,omitempty"`
-	// Whole is the window of days having been put once; after it, only
-	// yesterday and today are made again
-	Whole bool   `json:"whole,omitempty"`
-	Error string `json:"error,omitempty"`
+	// Whole records a completed initial upload. ScanFrom is the first
+	// day to revisit, including a partially uploaded batch.
+	Whole    bool   `json:"whole,omitempty"`
+	ScanFrom string `json:"scanFrom,omitempty"`
+	Error    string `json:"error,omitempty"`
 	// QuotasSent is this computer's quota history as last put, hashed;
 	// Quotas the others' brought in, each at the version listed
 	QuotasSent string            `json:"quotasSent,omitempty"`
@@ -111,8 +112,11 @@ func shareWith(ctx context.Context, c Config, u *usageState, fs files) error {
 	first := today.AddDate(0, 0, 1-usage.SharedDays)
 	from := first.Format(time.DateOnly)
 	since := first
-	if u.Whole {
+	if resume, err := time.ParseInLocation(time.DateOnly, u.ScanFrom, time.Local); u.Whole && err == nil && resume.After(first) {
 		since = today.AddDate(0, 0, -1)
+		if resume.Before(since) {
+			since = resume
+		}
 	}
 	if u.Sent == nil {
 		u.Sent = map[string]string{}
@@ -132,6 +136,9 @@ func shareWith(ctx context.Context, c Config, u *usageState, fs files) error {
 			since = at
 		}
 	}
+	// Map iteration is unordered: on failure any day in this scan may
+	// still be pending. Sent skips the writes that already succeeded.
+	u.ScanFrom = since.Format(time.DateOnly)
 	days := usage.OwnDays(since)
 	for day := range served {
 		if _, ok := days[day]; !ok && day >= since.Format(time.DateOnly) {
@@ -169,6 +176,7 @@ func shareWith(ctx context.Context, c Config, u *usageState, fs files) error {
 		}
 	}
 	u.Whole = true
+	u.ScanFrom = today.Format(time.DateOnly)
 
 	listed, err := fs.list(ctx)
 	if err != nil {
