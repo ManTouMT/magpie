@@ -38,18 +38,20 @@ window.pluginMarkdown = function markdown(src, { literal = false } = {}) {
   // Math is taken out of a line before its emphasis and links are read, so
   // a "*" or "__" in it (x^*, a__b) can't pair with one outside; what it
   // leaves is a mark, \uE000n\uE001, that put() turns back into the
-  // math's element. A code span is read first where it starts first, and
-  // is never math. Inline math is GitHub's and pandoc's: no space after
-  // the opening $, none before the closing one, no digit after it, so
+  // math's element. Only match math between complete code spans: a price
+  // must not pair with a dollar inside or beyond one. Inline math is
+  // GitHub's and pandoc's: no space after the opening $, none before
+  // the closing one, no digit after it, so
   // "$5 and $10" stays words; "\$" is a $. Each is at most 1000 long
   // (display, $$…$$, 4000) and can't cross a line or another $.
   const held = [];
-  const MATH = /(`[^`]+`)|(\\\$)|\$\$([^$]{1,4000}?)\$\$|\$([^\s$](?:[^$\n]{0,998}[^\s$\\])?)\$(?!\d)/g;
-  const hold = (text) => !math || text.indexOf("$") < 0 ? text : text.replace(MATH, (m, code, esc, block, tex) => {
-    if (code) return m;
+  const MATH = /(\\\$)|\$\$([^$]{1,4000}?)\$\$|\$([^\s$](?:[^$\n]{0,998}[^\s$\\])?)\$(?!\d)/g;
+  const holdMath = (text) => text.replace(MATH, (m, esc, block, tex) => {
     held.push(esc ? "$" : mathEl(block || tex, !!block, m));
     return "\uE000" + (held.length - 1) + "\uE001";
   });
+  const hold = (text) => !math || text.indexOf("$") < 0 ? text :
+    text.split(/(`[^`]+`)/).map((part, i) => i % 2 ? part : holdMath(part)).join("");
   const put = (into, s) => {
     if (!held.length || s.indexOf("\uE000") < 0) { into.append(s); return; }
     // words go in as one piece between math: WebKit takes ~2s to put
