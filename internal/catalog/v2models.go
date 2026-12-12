@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"net/http"
 	"os"
@@ -208,43 +209,59 @@ func (m v2Model) price() (*Price, bool) {
 		}
 		p.Output = *out.Price
 	}
-	tiers := map[int]*Tier{}
-	tier := func(above int) *Tier {
-		if t, ok := tiers[above]; ok {
-			return t
-		}
-		t := &Tier{Above: above, Input: p.Input, Output: p.Output, CacheRead: p.CacheRead, CacheWrite: p.CacheWrite}
-		tiers[above] = t
-		return t
-	}
+	// Keep only the fields set at each threshold. A zero is a price,
+	// not a missing override.
+	type change struct{ input, output, read, write *float64 }
+	changes := map[int]change{}
 	for _, o := range in.Overrides {
 		above, ok := o.above()
-		if !ok || o.Price == nil || *o.Price < 0 {
+		if !ok {
 			continue
 		}
-		t := tier(above)
-		t.Input = *o.Price
+		c := changes[above]
+		if o.Price != nil && *o.Price >= 0 {
+			c.input = o.Price
+		}
 		if o.Cache != nil {
-			if o.Cache.Read != nil && *o.Cache.Read >= 0 {
-				t.CacheRead = *o.Cache.Read
+			if r := o.Cache.Read; r != nil && *r >= 0 {
+				c.read = r
 			}
 			if w := o.Cache.Write.price; w != nil && *w >= 0 {
-				t.CacheWrite = *w
+				c.write = w
 			}
+		}
+		if c != (change{}) {
+			changes[above] = c
 		}
 	}
 	if out != nil {
 		for _, o := range out.Overrides {
 			if above, ok := o.above(); ok && o.Price != nil && *o.Price >= 0 {
-				tier(above).Output = *o.Price
+				c := changes[above]
+				c.output = o.Price
+				changes[above] = c
 			}
 		}
 	}
-	for _, t := range tiers {
-		p.Tiers = append(p.Tiers, *t)
+	// A higher threshold changes only the parts it names.
+	t := Tier{Input: p.Input, Output: p.Output, CacheRead: p.CacheRead, CacheWrite: p.CacheWrite}
+	for _, above := range slices.Sorted(maps.Keys(changes)) {
+		c := changes[above]
+		t.Above = above
+		if c.input != nil {
+			t.Input = *c.input
+		}
+		if c.output != nil {
+			t.Output = *c.output
+		}
+		if c.read != nil {
+			t.CacheRead = *c.read
+		}
+		if c.write != nil {
+			t.CacheWrite = *c.write
+		}
+		p.Tiers = append(p.Tiers, t)
 	}
-	// lowest first, as Price.UnmarshalJSON keeps them
-	slices.SortFunc(p.Tiers, func(a, b Tier) int { return a.Above - b.Above })
 	return p, true
 }
 

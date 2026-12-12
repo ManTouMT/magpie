@@ -233,3 +233,45 @@ func TestV2PriceShapes(t *testing.T) {
 		}
 	}
 }
+
+func TestV2TierInheritsPriorOverrides(t *testing.T) {
+	const model = `{"type":"decision","cost":{"text":{
+ "input":{"price":1,"cache":{"read":2,"write":3},"overrides":[
+ {"when":{"context":{"gt":500}},"cache":{"read":9}},
+ {"when":{"context":{"gt":300}},"price":0,"cache":{"read":0}},
+ {"when":{"context":{"gt":100}},"price":4,"cache":{"read":5,"write":6}},
+ {"when":{"context":{"gt":400}},"price":8,"cache":{"write":0}}]},
+ "output":{"price":2,"overrides":[
+ {"when":{"context":{"gte":401}},"price":0},
+ {"when":{"context":{"gt":200}},"price":7}]}
+ }}}`
+	var m v2Model
+	if err := json.Unmarshal([]byte(model), &m); err != nil {
+		t.Fatal(err)
+	}
+	p, ok := m.price()
+	if !ok {
+		t.Fatal("missing price")
+	}
+	want := []Tier{
+		{Above: 100, Input: 4, Output: 2, CacheRead: 5, CacheWrite: 6},
+		{Above: 200, Input: 4, Output: 7, CacheRead: 5, CacheWrite: 6},
+		{Above: 300, Input: 0, Output: 7, CacheRead: 0, CacheWrite: 6},
+		{Above: 400, Input: 8, Output: 0, CacheRead: 0, CacheWrite: 0},
+		{Above: 500, Input: 8, CacheRead: 9},
+	}
+	if !slices.Equal(p.Tiers, want) {
+		t.Errorf("tiers = %+v, want %+v", p.Tiers, want)
+	}
+	for _, c := range []struct{ input, cost int }{
+		{198, 198*4 + 2*2 + 5 + 6}, // exactly 200 including cache
+		{199, 199*4 + 2*7 + 5 + 6},
+		{299, 2*7 + 6},
+		{399, 399 * 8},
+		{499, 499*8 + 9},
+	} {
+		if got := p.Cost(c.input, 2, 1, 1); got != float64(c.cost)/1e6 {
+			t.Errorf("Cost(%d, 2, 1, 1) = %g, want %g", c.input, got, float64(c.cost)/1e6)
+		}
+	}
+}
