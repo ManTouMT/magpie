@@ -13472,10 +13472,14 @@ magpie.plugin("library", (ctx) => {
     // or magpie in a container): the extension comes as a zip, pointed at
     // this page's address with a gateway key of its own
     const download = async () => {
-      const r = await fetch("api/library/browser/extension", {
+      let base = new URL(".", document.baseURI);
+      if (base.origin !== location.origin) base = new URL(".", location.href);
+      if (base.pathname.includes("//")) throw new Error("Invalid mount path");
+      const at = location.origin + base.pathname.slice(0, -1);
+      const r = await fetch(at + "/api/library/browser/extension", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ at: location.origin }),
+        body: JSON.stringify({ at }),
       });
       if (!r.ok) throw new Error((await r.text()).trim() || r.statusText);
       const url = URL.createObjectURL(await r.blob());

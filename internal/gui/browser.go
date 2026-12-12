@@ -7,8 +7,11 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/yetone/magpie/internal/access"
 	"github.com/yetone/magpie/internal/browserext"
@@ -87,8 +90,7 @@ func browserKey() (string, error) {
 }
 
 // browserAt is the gateway address a downloaded extension dials: the
-// page's own (at, its origin, whose port hands the gateway's routes on,
-// onePort), else MAGPIE_PUBLIC_URL, else the gateway's.
+// page's own (at, its origin and mount path; see onePort), else MAGPIE_PUBLIC_URL, else the gateway's.
 func browserAt(at string) (string, error) {
 	if at == "" {
 		if u := gateway.PublicURL(); u != "" {
@@ -97,10 +99,18 @@ func browserAt(at string) (string, error) {
 		return gateway.URL(), nil
 	}
 	u, err := url.Parse(at)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" {
-		return "", errors.New("the extension's gateway is an http or https origin, such as http://localhost:3430")
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || strings.ContainsAny(at, "?#") {
+		return "", errors.New("the extension's gateway needs an http or https base URL without credentials, query or fragment")
 	}
-	return u.Scheme + "://" + u.Host, nil
+	// Check the decoded path, but keep its spelling for the proxy. A slash
+	// must be literal and a second unescape must not change the path.
+	mount := strings.TrimSuffix(u.Path, "/")
+	if (mount != "" && path.Clean(mount) != mount) || strings.Contains(u.Path, "//") ||
+		strings.ContainsAny(u.Path, `\%`) || strings.IndexFunc(u.Path, unicode.IsControl) >= 0 ||
+		strings.Count(u.Path, "/") != strings.Count(u.EscapedPath(), "/") {
+		return "", errors.New("the extension's gateway needs a clean mount path")
+	}
+	return strings.TrimSuffix(u.String(), "/"), nil
 }
 
 func browserState(ctx context.Context) browserJSON {

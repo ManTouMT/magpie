@@ -135,3 +135,10 @@ func TestRefreshWritesOnlyWrittenFolders(t *testing.T) {
 		t.Fatalf("manifest: %s", b)
 	}
 }
+
+func TestBrowserGatewayMount(t *testing.T) {
+	cfg, err := config("https://proxy.example.com/team/magpie/", "")
+	if err != nil || !bytes.Contains(cfg, []byte(`GATEWAY = "wss://proxy.example.com/team/magpie"`)) {
+		t.Fatalf("gateway with mount: %s, %v", cfg, err)
+	}
+}

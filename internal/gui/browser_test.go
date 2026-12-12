@@ -78,6 +78,10 @@ func TestBrowserExtensionDownload(t *testing.T) {
 	if keys, _ := access.List(); len(keys) != 1 || keys[0].Name != browserKeyName {
 		t.Fatalf("keys after two downloads: %+v", keys)
 	}
+	code, mounted := download(`{"at":"https://proxy.example.com/team/magpie/"}`)
+	if code != http.StatusOK || !strings.Contains(mounted, `GATEWAY = "wss://proxy.example.com/team/magpie"`) || keyOf(mounted) != first {
+		t.Fatalf("download under a proxy mount: status %d, want the mounted gateway and the same key", code)
+	}
 	// a key turned off isn't handed out again
 	if _, err := access.Update("off-key", access.Change{Key: who.KeyID}); err != nil {
 		t.Fatal(err)
@@ -107,7 +111,7 @@ func TestBrowserExtensionDownload(t *testing.T) {
 	if w, ok := access.Authenticate(old); !ok || !w.Browser || !w.ReadOnly {
 		t.Fatalf("the key a magpie from before made isn't held to the extension: %+v", w)
 	}
-	for _, at := range []string{"ftp://x", "http://u:p@x:1", "http://x/path", "http://x?k=1", "javascript:alert(1)"} {
+	for _, at := range []string{"ftp://x", "http://u:p@x:1", "http://x/path/../other", "http://x?k=1", "javascript:alert(1)"} {
 		b, _ := json.Marshal(map[string]string{"at": at})
 		if code, _ := download(string(b)); code != http.StatusBadRequest {
 			t.Errorf("at %q: %d, want 400", at, code)
@@ -132,6 +136,25 @@ func TestBrowserAwayFromAnotherComputer(t *testing.T) {
 		// a test run inside a container is away from every page
 		if b.Away != want && !(b.Away && !want && gateway.InContainer()) {
 			t.Errorf("%s: away %v, want %v", addr, b.Away, want)
+		}
+	}
+}
+
+func TestBrowserAt(t *testing.T) {
+	for _, at := range []string{"http://localhost:3430", "https://proxy.example.com/magpie", "https://proxy.example.com/team/my%20app"} {
+		for _, suffix := range []string{"", "/"} {
+			if got, err := browserAt(at + suffix); err != nil || got != at {
+				t.Errorf("browserAt(%q) = %q, %v; want %q", at+suffix, got, err, at)
+			}
+		}
+	}
+	for _, at := range []string{
+		"https://user@x/app", "https://x/app?", "https://x/app?q", "https://x/app#frag",
+		"https://x/../app", "https://x/app/.", "https://x/app//sub", "https://x/app/%2e%2e",
+		"https://x//", "https://x/app#", "https://x/%00", "https://x/app%2fsub", "https://x/app%5Csub", "https://x/%252e%252e",
+	} {
+		if _, err := browserAt(at); err == nil {
+			t.Errorf("browserAt accepted %q", at)
 		}
 	}
 }
