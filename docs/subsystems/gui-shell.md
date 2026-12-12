@@ -131,6 +131,9 @@ animation frame against the natural height in both engines and five languages.
 
 ### Allowance card refreshes
 
+The daily credits chart uses the local dates touched by a rolling hour
+range. Each value is for the whole day, not a fraction of the day.
+
 A card refresh applies only the requested account from the API's full
 card list. A whole-page read begun before that refresh completed keeps
 the newer card when its older response arrives; other cards still update,

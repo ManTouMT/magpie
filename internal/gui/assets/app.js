@@ -16873,14 +16873,14 @@ function creditDays(daily, named) {
   const { since, days, window: pool, unit } = daily;
   const by = new Map(days.map((d) => [d.day, d.used]));
   const key = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-  const today = new Date();
-  today.setHours(12, 0, 0, 0);
-  // the period's days, the first from when counting began for All, a
-  // picked range's own (#1492), its last 120 at most
+  const now = new Date(), today = dayOfKey(key(now));
+  // Only daily readings are available. Count the local dates touched by
+  // a rolling period, not 24-hour blocks plus an assumed extra date.
   const range = periodDays(period);
   const last = range ? dayOfKey(range.to) : today;
-  let n = range ? Math.round((last - dayOfKey(range.from)) / 864e5) + 1 : { today: 1, "last:24h": 2, "7d": 7, "30d": 30 }[period] || (/^last:(\d+)h$/.test(period) ? Math.ceil(+period.slice(5, -1) / 24) + 1 : 0);
-  if (!n) n = Math.round((today - new Date(since + "T12:00:00")) / 864e5) + 1;
+  const hours = /^last:(\d+)h$/.exec(period);
+  const start = hours ? key(new Date(+now - Number(hours[1]) * 36e5)) : range?.from || since;
+  let n = { today: 1, "7d": 7, "30d": 30 }[period] || Math.round((last - dayOfKey(start)) / 864e5) + 1;
   n = Math.min(120, Math.max(1, n));
   const list = [];
   for (let i = n - 1; i >= 0; i--) {

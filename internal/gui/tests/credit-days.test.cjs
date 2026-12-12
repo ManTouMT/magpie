@@ -93,6 +93,24 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       // no coloured stripe down a side
       const sides = await box.evaluate((b) => { const s = getComputedStyle(b); return [s.borderLeftWidth, s.borderRightWidth]; });
       assert.deepEqual(sides, ["0px", "0px"]);
+
+      // An hour touches yesterday only when the clock crossed midnight.
+      const totals = await page.evaluate(() => {
+        const saved = period;
+        const Clock = Date;
+        try {
+          period = "last:1h";
+          return [14, 0].map((hour) => {
+            const at = new Clock(2026, 11, 13, hour, 30);
+            window.Date = class extends Clock {
+              constructor(...args) { super(...(args.length ? args : [+at])); }
+              static now() { return +at; }
+            };
+            return creditDays({ since: "2026-12-12", days: [{ day: "2026-12-12", used: 90 }, { day: "2026-12-13", used: 5 }] }).querySelector("b").textContent;
+          });
+        } finally { window.Date = Clock; period = saved; }
+      });
+      assert.deepEqual(totals, lang === "en" ? ["5 today", "95 in 2 days"] : ["今天 5", "2 天共 95"]);
       assert.deepEqual(errors, []);
     });
   }
