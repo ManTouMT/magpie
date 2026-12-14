@@ -100,6 +100,7 @@ func TestCodexCompactOnItsOwnModelOnV1(t *testing.T) {
 	}{
 		{"compaction_trigger", systemCompaction, ""},
 		{"Codex's own compaction", codexLocalCompaction, ""},
+		{"literal trigger in history", strings.Replace(codexLocalCompaction, "fix the login bug", "compaction_trigger", 1), ""},
 		{"Codex's own compaction, marked", codexLocalCompaction, "compact"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

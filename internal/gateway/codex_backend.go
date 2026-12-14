@@ -379,15 +379,19 @@ func (s *Server) codexBackend(w http.ResponseWriter, r *http.Request) {
 	s.codexUpstream(w, r, rest, body)
 }
 
+func hasCodexTrigger(body []byte) bool {
+	return anyInputItem(body, func(item []byte) bool {
+		return getIn(item, "type").String() == "compaction_trigger"
+	})
+}
+
 // summaryUnder is a summary request (one with a compaction_trigger) over
 // limit with its inline images as a note and its long tool outputs
 // clipped as itemText clips them, when that brings it to limit; any other
 // body, or one still over, as it came.
 func summaryUnder(body []byte, limit int64) []byte {
 	input := getIn(body, "input")
-	if !input.IsArray() || !anyInputItem(body, func(item []byte) bool {
-		return getIn(item, "type").String() == "compaction_trigger"
-	}) {
+	if !input.IsArray() || !hasCodexTrigger(body) {
 		return body
 	}
 	const imageNote = `{"type":"input_text","text":"[Historical image omitted for compaction]"}`
