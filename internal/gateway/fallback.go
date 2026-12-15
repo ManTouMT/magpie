@@ -6020,15 +6020,32 @@ func readWhole(b []byte) (msg string, refused, empty bool) {
 	return "", false, empty
 }
 
-// geminiPartAnswers tells whether a Gemini part answers anything: text
-// that isn't thought, or anything that isn't text (a call, an image).
-// Thought text answers nothing (#7446).
+// Only inspect top-level fields: a call can have an argument named
+// "text" or sit beside empty text. Accept new payload types by default.
 func geminiPartAnswers(p json.RawMessage) bool {
-	var part struct {
-		Text    string `json:"text"`
-		Thought bool   `json:"thought"`
+	var part map[string]json.RawMessage
+	if json.Unmarshal(p, &part) != nil || part == nil {
+		return true
 	}
-	return json.Unmarshal(p, &part) != nil || part.Text != "" && !part.Thought || !bodyHas(p, `"text"`)
+	for key, v := range part {
+		switch key {
+		case "text", "thought", "thoughtSignature", "thought_signature":
+			continue
+		}
+		if !bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
+			return true
+		}
+	}
+	var thought bool
+	if v, ok := part["thought"]; ok && json.Unmarshal(v, &thought) != nil {
+		return true
+	}
+	if thought {
+		return false
+	}
+	var text string
+	v, ok := part["text"]
+	return ok && (json.Unmarshal(v, &text) != nil || text != "")
 }
 
 // errorReply says whether a reply that came whole under a success status

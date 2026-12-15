@@ -475,3 +475,66 @@ func TestEmptyEndFromEachUpstreamFailsOver(t *testing.T) {
 		})
 	}
 }
+
+func TestGeminiPartAnswers(t *testing.T) {
+	for _, x := range []struct {
+		part string
+		want bool
+	}{
+		{`{"functionCall":{"name":"echo","args":{"text":"abc"}}}`, true},
+		{`{"functionCall":{"name":"echo","args":{"value":"text"}}}`, true},
+		{`{"functionCall":{"name":"echo"}}`, true},
+		{`{"text":"","functionCall":{"name":"echo"}}`, true},
+		{`{"text":"","inlineData":{"mimeType":"image/png","data":"YWJj"}}`, true},
+		{`{"text":"","functionCall":{"args":{"text":"abc"}}}`, true},
+		{`{"functionResponse":{"response":{}}}`, true},
+		{`{"fileData":{}}`, true},
+		{`{"executableCode":{}}`, true},
+		{`{"codeExecutionResult":{}}`, true},
+		{`{"futurePayload":{"value":"abc"}}`, true},
+		{`{"thought":true,"futurePayload":false}`, true},
+		{`{"futurePayload": null,"text":""}`, false},
+		{`{"thought":true,"thoughtSignature":"sig"}`, false},
+		{`{"thoughtSignature":"sig"}`, false},
+		{`{"thought_signature":"sig"}`, false},
+		{`{"thought":"bad"}`, true},
+		{`{"text":42}`, true},
+		{`{}`, false},
+		{`null`, true},
+		{`[]`, true},
+		{`{"text":`, true},
+		{`{"text":"hi"}`, true},
+		{`{"text":""}`, false},
+		{`{"text":"hm","thought":true}`, false},
+		{`{"text":"","thoughtSignature":"sig"}`, false},
+	} {
+		if got := geminiPartAnswers([]byte(x.part)); got != x.want {
+			t.Errorf("geminiPartAnswers(%s) = %v, want %v", x.part, got, x.want)
+		}
+	}
+}
+
+func TestGeminiFunctionCallTextArgumentStaysOnFirstMember(t *testing.T) {
+	fresh(t)
+	const answer = `{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"echo","args":{"text":"abc"}}}]},"finishReason":"STOP"}]}`
+	// The gateway reads Gemini as a stream, then serves one whole reply to generateContent.
+	a := &scripted{replies: []reply{{200, "text/event-stream", sse("data: " + answer)}}}
+	up := httptest.NewServer(a)
+	t.Cleanup(up.Close)
+	if err := provider.Save(provider.Provider{ID: "a", Name: "A", Key: "k", Gemini: up.URL + "/v1beta", Models: []string{"m"}}); err != nil {
+		t.Fatal(err)
+	}
+	b := &scripted{replies: []reply{{200, "", chatOK}}}
+	scriptedOn(t, "b", provider.Chat, b)
+	if err := provider.SaveGroup(provider.Group{Name: "G", Members: []string{"a/m", "b/m"}, Routing: provider.Ordered}); err != nil {
+		t.Fatal(err)
+	}
+	s := New()
+	rec := httptest.NewRecorder()
+	const request = `{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"tools":[{"functionDeclarations":[{"name":"echo","parameters":{"type":"OBJECT","properties":{"text":{"type":"STRING"}}}}]}]}`
+	s.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/v1beta/models/group/g:generateContent", strings.NewReader(request)))
+	code, body := rec.Code, rec.Body.String()
+	if code != 200 || !strings.Contains(body, `"functionCall"`) || !strings.Contains(body, "abc") || a.n != 1 || b.n != 0 {
+		t.Fatalf("%d %s (a %d, b %d) tries: %+v", code, body, a.n, b.n, lastRoute(s).Tries)
+	}
+}
