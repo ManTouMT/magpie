@@ -120,3 +120,31 @@ func TestUsageModelCaseNormalization(t *testing.T) {
 		t.Fatal("clearSet.hides failed to match GLM-5.4 when glm-5.4 was cleared")
 	}
 }
+
+func TestViasModelCase(t *testing.T) {
+	resetUsageTest(t)
+	at := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	add := func(provider, model, effort string, tokens int) {
+		Append(Record{Time: at, Agent: "codex", Session: "s1", Provider: provider, Model: model, Effort: effort, Input: tokens, Status: 200})
+	}
+	add("zhipu", "glm-5.4", "high", 120)
+	add("zhipu", "GLM-5.4", "high", 200)
+	add("other", "GLM-5.4", "high", 40)
+	add("zhipu", "glm-5.4", "low", 20)
+
+	got := Vias(time.Time{}).OfSession(sessions.Session{Agent: "codex", ID: "s1"})
+	want := []Via{
+		{Provider: "zhipu", Model: "glm-5.4", Effort: "high", Calls: 2, Tokens: 320, Last: at},
+		{Provider: "other", Model: "glm-5.4", Effort: "high", Calls: 1, Tokens: 40, Last: at},
+		{Provider: "zhipu", Model: "glm-5.4", Effort: "low", Calls: 1, Tokens: 20, Last: at},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %d vias, want 3: %+v", len(got), got)
+	}
+	for i, v := range got {
+		v.Last = v.Last.UTC()
+		if v != want[i] {
+			t.Errorf("via %d = %+v, want %+v", i, v, want[i])
+		}
+	}
+}

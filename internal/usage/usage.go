@@ -1319,7 +1319,7 @@ func countVias(blocks []*rowChunk, since time.Time, renames provider.Renames, ba
 		if r.TriedOnly() {
 			return
 		}
-		r.Provider, r.Model, r.Effort = keep.of(renames.Of(r.Provider, r.Time)), keep.of(r.Model), keep.of(r.Effort)
+		r.Provider, r.Model, r.Effort = keep.of(renames.Of(r.Provider, r.Time)), keep.of(usageModelKey(r.Model, nil)), keep.of(r.Effort)
 		k := ReportedAs(r.Agent) + "|" + r.Session
 		a, seen := own[k]
 		if !seen {
