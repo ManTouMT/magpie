@@ -32,25 +32,28 @@ func Summaries(p Period) (Summary, Summary) {
 	return topSummary(p, now, summaryCacheSessions), direct(p, now, directRows(p, now))
 }
 
+// SummarizeAllTopIn is SummarizeTopIn with this computer's own agent session
+// calls (not through magpie, as Direct counts them) merged into the same
+// totals, timeline, agents, models, accounts and sessions, so the Usage
+// Overview can match the Requests tab's scope (ming_li52905 on X).
+// A non-positive limit returns all sessions.
+func SummarizeAllTopIn(p Period, n int, zone *time.Location) Summary {
+	if zone == nil {
+		zone = Zone("")
+	}
+	now := Clock().In(zone)
+	if n == 0 {
+		n = -1
+	}
+	return mergeDirect(p, now, directRows(p, now), n)
+}
+
 // directRows are the rows of LedgerOfAt(p, Filter{}, now) that Direct sums,
 // the calls the agents' session files record that the gateway did not see,
 // worked out without the rest: the gateway's own calls are only matched
 // against them, from the blocks of the ledger's index as they are, not each
 // made into a priced row. Over a long history (Vantiboo1ean, ~750k
 // requests) those were most of the TUI's and magpie usage's wait.
-// SummarizeAllTopIn is SummarizeTopIn with this computer's own agent session
-// calls (not through magpie, as Direct counts them) merged into the same
-// totals, timeline, agents, models, accounts and sessions, so the Usage
-// Overview can match the Requests tab's scope (ming_li52905 on X).
-func SummarizeAllTopIn(p Period, n int, zone *time.Location) Summary {
-	if zone == nil {
-		zone = Zone("")
-	}
-	now := Clock().In(zone)
-	gw := topSummary(p, now, n)
-	return mergeDirect(gw, p, now, directRows(p, now), n)
-}
-
 func directRows(p Period, now time.Time) []Row {
 	readCleared()
 	since, until := p.Since(now), p.Until(now)
@@ -148,7 +151,7 @@ func direct(p Period, now time.Time, rows []Row) Summary {
 	return s
 }
 
-func mergeDirect(gw Summary, p Period, now time.Time, rows []Row, n int) Summary {
+func mergeDirect(p Period, now time.Time, rows []Row, n int) Summary {
 	from, until := p.Since(now), p.Until(now)
 	var kept []Row
 	var firstDirect time.Time
@@ -162,10 +165,12 @@ func mergeDirect(gw Summary, p Period, now time.Time, rows []Row, n int) Summary
 		}
 	}
 	if len(kept) == 0 {
-		return gw
+		return topSummary(p, now, n)
 	}
 
-	s := cloneSummary(gw)
+	// A session outside the gateway top n can win after its direct calls
+	// are added. Count it once and apply the limit only after the merge.
+	s := topSummary(p, now, -1)
 	if p.shown() == All && !firstDirect.IsZero() && (s.Calls == 0 || firstDirect.In(now.Location()).Before(s.Since)) {
 		since, bucket, pts := timeline(All, now, firstDirect)
 		for _, pt := range s.Series {
@@ -199,17 +204,14 @@ func mergeDirect(gw Summary, p Period, now time.Time, rows []Row, n int) Summary
 		cp := g
 		sessions[cp.Agent+"|"+cp.ID] = &cp
 	}
-	put := func(m map[string]*Group, k string, g Group, r Row) bool {
-		added := m[k] == nil
-		if added {
+	put := func(m map[string]*Group, k string, g Group, r Row) {
+		if m[k] == nil {
 			m[k] = &g
 		}
 		m[k].addRow(r)
-		return added
 	}
 
 	alias := provider.UsageAlias()
-	extraSessions := 0
 	for _, r := range kept {
 		s.Totals.addRow(r)
 		t := r.Time.In(now.Location())
@@ -227,9 +229,7 @@ func mergeDirect(gw Summary, p Period, now time.Time, rows []Row, n int) Summary
 			put(accounts, r.Provider+"@"+who, Group{ID: r.Provider + "@" + who, Provider: r.Provider, Account: who}, r)
 		}
 		if r.Session != "" {
-			if put(sessions, id+"|"+r.Session, Group{ID: r.Session, Agent: id}, r) {
-				extraSessions++
-			}
+			put(sessions, id+"|"+r.Session, Group{ID: r.Session, Agent: id}, r)
 		}
 	}
 
@@ -250,6 +250,6 @@ func mergeDirect(gw Summary, p Period, now time.Time, rows []Row, n int) Summary
 		return gs
 	}
 	s.Agents, s.Models, s.Accounts, s.Sessions = list(agents), list(models), list(accounts), list(sessions)
-	s.SessionCount += extraSessions
+	s.SessionCount = len(s.Sessions)
 	return topOf(s, n)
 }

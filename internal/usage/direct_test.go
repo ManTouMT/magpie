@@ -1,6 +1,7 @@
 package usage
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -239,5 +240,43 @@ func TestSummarizeAllTopInMergesDirectCalls(t *testing.T) {
 	}
 	if allSeriesCalls != 5 {
 		t.Fatalf("unified All series summed %d calls, want 5", allSeriesCalls)
+	}
+}
+
+func TestSummarizeAllTopInRanksAfterMerge(t *testing.T) {
+	resetUsageTest(t)
+	now := holdClock(t, time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC))
+	gateway := func(id string, tokens int) {
+		Append(Record{Time: now.Add(-time.Hour), Agent: "codex", Provider: "relay", Model: "gpt-6", Session: id, Input: tokens, Status: 200})
+	}
+	for i := range 100 {
+		gateway(fmt.Sprintf("gw-%d", i), 1300-i)
+	}
+	gateway("mixed", 120)
+	old := LogCalls
+	var local []sessions.Call
+	LogCalls = func(time.Time) []sessions.Call { return local }
+	t.Cleanup(func() { LogCalls = old })
+
+	check := func(limit, size, count int, first string, tokens int) {
+		t.Helper()
+		s := SummarizeAllTopIn(Today, limit, time.UTC)
+		if len(s.Sessions) != size || s.SessionCount != count {
+			t.Errorf("limit=%d: got %d of %d sessions, want %d of %d", limit, len(s.Sessions), s.SessionCount, size, count)
+		}
+		if len(s.Sessions) > 0 && (s.Sessions[0].ID != first || s.Sessions[0].Tokens() != tokens) {
+			t.Errorf("limit=%d: first %s (%d), want %s (%d)", limit, s.Sessions[0].ID, s.Sessions[0].Tokens(), first, tokens)
+		}
+	}
+	check(100, 100, 101, "gw-0", 1300)
+	check(0, 101, 101, "gw-0", 1300)
+	local = []sessions.Call{{Time: now.Add(-3 * time.Hour), Agent: "codex", Session: "mixed", Model: "gpt-6", Tokens: sessions.Tokens{Input: 1200}}}
+	check(100, 100, 101, "mixed", 1320)
+	check(101, 101, 101, "mixed", 1320)
+	check(0, 101, 101, "mixed", 1320)
+	local = append(local, sessions.Call{Time: now.Add(-4 * time.Hour), Agent: "codex", Session: "direct", Model: "gpt-6", Tokens: sessions.Tokens{Input: 1400}})
+	check(100, 100, 102, "direct", 1400)
+	if gw := SummarizeTopIn(Today, 101, time.UTC); gw.SessionCount != 101 || len(gw.Sessions) != 101 || gw.Sessions[99].ID != "gw-99" || gw.Sessions[100].ID != "mixed" || gw.Sessions[100].Tokens() != 120 {
+		t.Fatal("merged sessions changed the gateway-only ranking")
 	}
 }
