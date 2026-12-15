@@ -29,7 +29,7 @@ type jsonNum struct {
 	start, end int
 	raw        string
 	f          float64
-	exact      string
+	anchor     string
 	wild       string
 }
 
@@ -138,52 +138,67 @@ func restoreUnsafeInts(out []byte, src []jsonNum) []byte {
 	repl := make([]string, len(dst))
 	for k, dstIdxs := range dstByWF {
 		srcIdxs := srcByWF[k]
-		if len(srcIdxs) == len(dstIdxs) {
-			// Same count at this wildcard path and float64 value: pair in
-			// order, which handles both unchanged indices and shifted arrays
-			// (e.g. a middleware prepending a system message to messages[]).
-			for j, di := range dstIdxs {
-				if raw := src[srcIdxs[j]].raw; dst[di].raw != raw {
-					repl[di] = raw
-				}
+		pair := func(si, di int) {
+			if src[si].raw != dst[di].raw {
+				repl[di] = src[si].raw
+			}
+		}
+
+		// IDs are hints, not part of the group key: hooks can edit them.
+		// Match equal-sized ID chains in order before considering leftovers.
+		byAnchor := make(map[string][]int)
+		count := make(map[string]int)
+		for _, si := range srcIdxs {
+			if a := src[si].anchor; a != "" {
+				byAnchor[a] = append(byAnchor[a], si)
+			}
+		}
+		for _, di := range dstIdxs {
+			count[dst[di].anchor]++
+		}
+		remSrc := srcIdxs[:0]
+		unanchored := true
+		for _, si := range srcIdxs {
+			a := src[si].anchor
+			if a == "" || len(byAnchor[a]) != count[a] {
+				remSrc = append(remSrc, si)
+				unanchored = unanchored && a == ""
+			}
+		}
+		remDst := dstIdxs[:0]
+		for _, di := range dstIdxs {
+			a := dst[di].anchor
+			if a == "" || len(byAnchor[a]) != count[a] {
+				remDst = append(remDst, di)
+				unanchored = unanchored && a == ""
+				continue
+			}
+			pair(byAnchor[a][0], di)
+			byAnchor[a] = byAnchor[a][1:]
+			count[a]--
+		}
+
+		// Never guess which extra output was inserted. After deletion,
+		// an old array index is not evidence of identity either.
+		if len(remDst) == 0 || len(remDst) > len(remSrc) {
+			continue
+		}
+		if unanchored && len(remSrc) == len(remDst) {
+			for j, di := range remDst {
+				pair(remSrc[j], di)
 			}
 			continue
 		}
-		// Count changed (items added/removed): match exact paths first, then
-		// fall back only if all remaining sources share one raw value.
-		usedSrc := make([]bool, len(srcIdxs))
-		matchedDst := make([]bool, len(dstIdxs))
-		exactMap := map[string]int{}
-		for sj, si := range srcIdxs {
-			exactMap[src[si].exact] = sj
-		}
-		for dj, di := range dstIdxs {
-			if sj, ok := exactMap[dst[di].exact]; ok && !usedSrc[sj] {
-				usedSrc[sj] = true
-				matchedDst[dj] = true
-				if raw := src[srcIdxs[sj]].raw; dst[di].raw != raw {
-					repl[di] = raw
-				}
-			}
-		}
-		uniqueRaw := ""
-		ambiguous := false
-		for sj, si := range srcIdxs {
-			if usedSrc[sj] {
-				continue
-			}
-			if uniqueRaw == "" {
-				uniqueRaw = src[si].raw
-			} else if uniqueRaw != src[si].raw {
-				ambiguous = true
+		uniqueRaw := src[remSrc[0]].raw
+		for _, si := range remSrc[1:] {
+			if src[si].raw != uniqueRaw {
+				uniqueRaw = ""
 				break
 			}
 		}
-		if !ambiguous && uniqueRaw != "" {
-			for dj, di := range dstIdxs {
-				if !matchedDst[dj] && dst[di].raw != uniqueRaw {
-					repl[di] = uniqueRaw
-				}
+		if uniqueRaw != "" {
+			for _, di := range remDst {
+				pair(remSrc[0], di)
 			}
 		}
 	}
@@ -230,7 +245,6 @@ func scanJSONNumbers(b []byte, allUnsafeRange bool) []jsonNum {
 
 type pathSeg struct {
 	key  string
-	idx  int
 	isEl bool
 }
 
@@ -294,6 +308,8 @@ func (s *jsonScanner) scanValue(depth int) bool {
 
 func (s *jsonScanner) scanObject(depth int) bool {
 	s.pos++ // '{'
+	first := len(s.nums)
+	var anchorKey, anchorID string
 	s.skipWS()
 	if s.pos < len(s.b) && s.b[s.pos] == '}' {
 		s.pos++
@@ -313,9 +329,18 @@ func (s *jsonScanner) scanObject(depth int) bool {
 			return false
 		}
 		s.pos++
-		s.path = append(s.path, pathSeg{key: key})
-		ok = s.scanValue(depth)
-		s.path = s.path[:len(s.path)-1]
+		s.skipWS()
+		if (key == "id" || key == "call_id" || key == "tool_use_id") && s.pos < len(s.b) && s.b[s.pos] == '"' {
+			var id string
+			id, ok = s.scanString()
+			if id != "" && (anchorKey == "" || key == "call_id" || key == "tool_use_id" && anchorKey == "id") {
+				anchorKey, anchorID = key, id
+			}
+		} else {
+			s.path = append(s.path, pathSeg{key: key})
+			ok = s.scanValue(depth)
+			s.path = s.path[:len(s.path)-1]
+		}
 		if !ok {
 			return false
 		}
@@ -327,6 +352,14 @@ func (s *jsonScanner) scanObject(depth int) bool {
 		case ',':
 			s.pos++
 		case '}':
+			// IDs can follow their inputs. Combine them on close: two
+			// different tool calls may name the same input.id.
+			if anchorID != "" && first < len(s.nums) {
+				anchor := strconv.Itoa(depth) + ":" + anchorKey + ":" + strconv.Quote(anchorID)
+				for i := first; i < len(s.nums); i++ {
+					s.nums[i].anchor = anchor + s.nums[i].anchor
+				}
+			}
 			s.pos++
 			return true
 		default:
@@ -342,8 +375,8 @@ func (s *jsonScanner) scanArray(depth int) bool {
 		s.pos++
 		return true
 	}
-	for idx := 0; ; idx++ {
-		s.path = append(s.path, pathSeg{idx: idx, isEl: true})
+	for {
+		s.path = append(s.path, pathSeg{isEl: true})
 		ok := s.scanValue(depth)
 		s.path = s.path[:len(s.path)-1]
 		if !ok {
@@ -448,29 +481,21 @@ func (s *jsonScanner) scanNumber() bool {
 	if s.allUnsafeRange && math.Abs(f) <= maxSafeIntF {
 		return true
 	}
-	exact, wild := s.formatPaths()
-	s.nums = append(s.nums, jsonNum{start: start, end: end, raw: raw, f: f, exact: exact, wild: wild})
+	s.nums = append(s.nums, jsonNum{start: start, end: end, raw: raw, f: f, wild: s.wildPath()})
 	return true
 }
 
-func (s *jsonScanner) formatPaths() (exact, wild string) {
-	var eb, wb bytes.Buffer
+func (s *jsonScanner) wildPath() string {
+	var wb bytes.Buffer
 	for _, seg := range s.path {
 		if seg.isEl {
-			eb.WriteByte('[')
-			eb.WriteString(strconv.Itoa(seg.idx))
-			eb.WriteByte(']')
 			wb.WriteString("[*]")
 		} else {
-			eb.WriteByte('k')
-			eb.WriteString(strconv.Itoa(len(seg.key)))
-			eb.WriteByte(':')
-			eb.WriteString(seg.key)
 			wb.WriteByte('k')
 			wb.WriteString(strconv.Itoa(len(seg.key)))
 			wb.WriteByte(':')
 			wb.WriteString(seg.key)
 		}
 	}
-	return eb.String(), wb.String()
+	return wb.String()
 }

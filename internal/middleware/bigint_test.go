@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tidwall/gjson"
+
 	"github.com/yetone/magpie/internal/gwmw"
 )
 
@@ -154,5 +156,104 @@ func TestHasLongDigitsFastPath(t *testing.T) {
 	inStr := []byte(`{"id":"9007199254740993","n":123}`)
 	if scanUnsafeInts(inStr) != nil {
 		t.Fatal("string digits should not produce unsafe int entries")
+	}
+}
+
+func TestMiddlewareUnsafeIntFollowsToolUse(t *testing.T) {
+	const input = `{"messages":[
+		{"role":"user","content":"first"},
+		{"role":"assistant","content":[{"type":"tool_use","name":"get","input":{"id":"same-user","order_id":9007199254740993},"id":"a"}]},
+		{"role":"user","content":[{"type":"tool_result","tool_use_id":"a","content":"ok"}]},
+		{"role":"user","content":"second"},
+		{"role":"assistant","content":[{"type":"tool_use","name":"get","id":"b","input":{"id":"same-user","order_id":9007199254740992}}]},
+		{"role":"user","content":[{"type":"tool_result","tool_use_id":"b","content":"ok"}]}
+	]}`
+	for _, x := range []struct {
+		name, edit, want string
+	}{
+		{"delete first", "body.messages.splice(0, 3);", "b:9007199254740992"},
+		{"delete second", "body.messages.splice(3, 3);", "a:9007199254740993"},
+		{"swap", "body.messages = body.messages.slice(3).concat(body.messages.slice(0, 3));", "b:9007199254740992 a:9007199254740993"},
+		{"prepend", `body.messages.unshift({role:"system",content:"hello"});`, "a:9007199254740993 b:9007199254740992"},
+		{"unchanged", "", "a:9007199254740993 b:9007199254740992"},
+	} {
+		t.Run(x.name, func(t *testing.T) {
+			use(t, file(t, "export default { onRequest(body) { "+x.edit+" return body; } }"))
+			r := Begin(info())
+			defer r.End()
+			out, rej := r.Request([]byte(input))
+			if rej != nil {
+				t.Fatal(rej)
+			}
+			var got []string
+			for _, m := range gjson.GetBytes(out, "messages").Array() {
+				if m.Get("role").Str == "assistant" {
+					p := m.Get("content.0")
+					got = append(got, p.Get("id").Str+":"+p.Get("input.order_id").Raw)
+				}
+			}
+			if strings.Join(got, " ") != x.want {
+				t.Fatalf("got %v, want %s", got, x.want)
+			}
+		})
+	}
+}
+
+func TestUnsafeIntAmbiguousDeletion(t *testing.T) {
+	src := scanUnsafeInts([]byte(`[9007199254740993,9007199254740992]`))
+	const out = `[9007199254740992]`
+	if got := restoreUnsafeInts([]byte(out), src); string(got) != out {
+		t.Fatalf("restored deleted literal: %s", got)
+	}
+}
+
+func TestMiddlewareUnsafeIntEditedID(t *testing.T) {
+	for _, prefix := range []string{"", "input."} {
+		t.Run(prefix+"id", func(t *testing.T) {
+			use(t, file(t, `export default { onRequest(body) { body.`+prefix+`id = "new"; return body; } }`))
+			r := Begin(info())
+			defer r.End()
+			in := `{"id":"old","order_id":9007199254740993}`
+			if prefix != "" {
+				in = `{"id":"call","input":` + in + `}`
+			}
+			out, rej := r.Request([]byte(in))
+			if rej != nil || gjson.GetBytes(out, prefix+"id").Str != "new" || gjson.GetBytes(out, prefix+"order_id").Raw != "9007199254740993" {
+				t.Fatalf("output %s, reject %v", out, rej)
+			}
+		})
+	}
+}
+
+func TestUnsafeIntCallAnchors(t *testing.T) {
+	for _, key := range []string{"call_id", "tool_use_id"} {
+		t.Run(key, func(t *testing.T) {
+			a := `{"` + key + `":"a","n":9007199254740993}`
+			rounded := strings.Replace(a, "993", "992", 1)
+			b := strings.Replace(rounded, `"a"`, `"b"`, 1)
+			src := scanUnsafeInts([]byte("[" + a + "," + b + "]"))
+			for _, x := range []struct{ out, want string }{
+				{"[" + b + "]", "[" + b + "]"},
+				{"[" + rounded + "]", "[" + a + "]"},
+				{"[" + b + "," + rounded + "]", "[" + b + "," + a + "]"},
+			} {
+				if got := restoreUnsafeInts([]byte(x.out), src); string(got) != x.want {
+					t.Fatalf("got %s, want %s", got, x.want)
+				}
+			}
+		})
+	}
+}
+
+func TestUnsafeIntLeftovers(t *testing.T) {
+	for _, x := range []struct{ in, out, want string }{
+		{`[9007199254740993]`, `[9007199254740992,9007199254740992]`, `[9007199254740992,9007199254740992]`},
+		{`[9007199254740993,9007199254740993]`, `[9007199254740992]`, `[9007199254740993]`},
+		{`[9007199254740993,9007199254740992]`, `[0,9007199254740992,9007199254740992]`, `[0,9007199254740993,9007199254740992]`},
+		{`[{"id":"a","n":9007199254740993}]`, `[{"id":"b","n":9007199254740992},{"id":"a","n":9007199254740992}]`, `[{"id":"b","n":9007199254740992},{"id":"a","n":9007199254740993}]`},
+	} {
+		if got := restoreUnsafeInts([]byte(x.out), scanUnsafeInts([]byte(x.in))); string(got) != x.want {
+			t.Errorf("got %s, want %s", got, x.want)
+		}
 	}
 }
