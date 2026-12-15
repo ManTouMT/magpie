@@ -498,6 +498,7 @@ const ROUTING = {
 };
 const T = {
   en: {
+    pause: "Pause", paused: "Rule {n} excludes {m}. Only the remaining models can answer.", pauseIntro: "magpie checks pause rules on every request before choosing among the remaining models.",
     open: "Open in magpie", download: "Don’t have magpie? Download it", by: "by {}", models: "Models", matches: "Matches", routing: "Routing", rules: "Rules",
     when: "When", otherwise: "Always", tokens: "≥ {} tokens", images: "with images", effort: "reasoning ≥ {}", anyEffort: "any reasoning", compact: "compacting",
     tokensOp: "{op} {n} tokens", effortLte: "reasoning ≤ {}", effortOn: "reasoning on", effortOff: "reasoning is off", effortIs: "reasoning is {}", effortNot: "reasoning is not {}",
@@ -512,6 +513,7 @@ const T = {
     how: "How it routes", rest: "Anything else", nModels: "{} models", all: "Show all {}", stays: "Stays", classifier: "Intent told by", compactTurn: "Compacting the conversation", then: "then {}",
   },
   zh: {
+    pause: "暂停", paused: "规则 {n} 暂停使用 {m}。只有其他模型可以回答。", pauseIntro: "magpie 每次收到请求都会先检查暂停规则，再从剩下的模型中选择。",
     open: "在 magpie 中打开", download: "还没有 magpie？下载", by: "作者 {}", models: "模型", matches: "匹配", routing: "路由", rules: "规则",
     when: "当", otherwise: "总是", tokens: "≥ {} tokens", images: "带图片", effort: "推理 ≥ {}", anyEffort: "任意推理", compact: "压缩对话时",
     tokensOp: "{op} {n} tokens", effortLte: "推理 ≤ {}", effortOn: "推理开启", effortOff: "推理关闭", effortIs: "推理是 {}", effortNot: "推理不是 {}",
@@ -526,6 +528,7 @@ const T = {
     how: "怎么路由", rest: "其他", nModels: "{} 个模型", all: "显示全部 {} 个", stays: "会话保持", classifier: "意图判断", compactTurn: "压缩对话", then: "其次 {}",
   },
   ja: {
+    pause: "一時停止", paused: "ルール {n} で {m} を除外します。他のモデルだけが応答できます。", pauseIntro: "magpie はリクエストごとに一時停止ルールを確認し、残りのモデルから選びます。",
     open: "magpie で開く", download: "magpie をお持ちでない方はダウンロード", by: "作成者 {}", models: "モデル", matches: "マッチ", routing: "ルーティング", rules: "ルール",
     when: "条件", otherwise: "常に", tokens: "≥ {} トークン", images: "画像あり", effort: "推論 ≥ {}", anyEffort: "推論あり", compact: "会話の圧縮時",
     tokensOp: "{op} {n} トークン", effortLte: "推論 ≤ {}", effortOn: "推論オン", effortOff: "推論オフ", effortIs: "推論が {}", effortNot: "推論が {} 以外",
@@ -703,7 +706,7 @@ function whereText(c, t) {
 // row is a rule as a row of the stage: its number, what the turn is, and
 // the model it goes to first; the rest of its intent and the models after
 // it show when the row is opened. data-turn is what the demo says of a
-// turn it takes, data-m the model it names.
+// turn it takes, data-m the model that answers or data-pause why it cannot.
 function row(r, n, t) {
   const when = [];
   const fullWhere = [];
@@ -737,10 +740,15 @@ function row(r, n, t) {
   const to = [r.use, ...(Array.isArray(r.more) ? r.more : [])].filter((m) => typeof m === "string" && m);
   const then = to.slice(1).map((m) => split(m).name);
   const more = [rest, ...fullWhere, then.length ? fill(t.then, then.join(", ")) : ""].filter(Boolean).join(" ");
+  const model = to.length ? split(to[0]).name : "";
+  const pause = r.pause === true;
+  const action = pause
+    ? `data-action="pause" data-pause="${esc(t.paused.replace("{n}", n).replace("{m}", () => model))}"`
+    : `data-m="${esc(model)}"`;
   const kind = !said ? "always" : intent ? "intent" : "when";
   return {
     always: !said,
-    html: `<li data-k="${kind}" data-turn="${esc(said || t.otherwise)}" data-m="${esc(to.length ? split(to[0]).name : "")}"><i class="no">${n}</i><b>${esc(said || t.otherwise)}</b><em>${to.length ? chip(to[0], typeof r.useEffort === "string" ? r.useEffort : "") : ""}</em>${more ? `<small>${esc(more)}</small>` : ""}<span class="tag"></span></li>`,
+    html: `<li data-k="${kind}" data-turn="${esc(said || t.otherwise)}" ${action}><i class="no">${n}</i><b>${esc(said || t.otherwise)}</b><em>${pause ? `<span class="pause">${esc(t.pause)}</span>` : ""}${to.length ? chip(to[0], typeof r.useEffort === "string" ? r.useEffort : "") : ""}</em>${more ? `<small>${esc(more)}</small>` : ""}<span class="tag"></span></li>`,
   };
 }
 
@@ -786,7 +794,7 @@ const aim=Math.max(-24,Math.min(24,Math.atan2(vy,Math.abs(vx))*180/Math.PI)),fli
 b._a=b._a===undefined||b._flip!==flip?aim:b._a+(aim-b._a)*.2;b._flip=flip;b.removeAttribute("visibility");
 b.setAttribute("transform","translate("+pt.x.toFixed(1)+" "+pt.y.toFixed(1)+") scale("+(flip?-1:1)+" 1) rotate("+b._a.toFixed(1)+")")}
 function show(s){cap.textContent=s;again(cap,"in")}
-const said=sim?[T.intro].concat(...rows.map(r=>{const m=r.dataset.m;return[f(T.goes,{k:"999",m}),f(T.limitedCap,{m}),f(T.usedUpCap,{m})]})):[T.intro,T.rest].concat(...rows.map((r,i)=>{const m=r.dataset.m;return[f(T.newTurn,{s:r.dataset.turn}),f(T.matched,{n:String(i+1),m}),f(T.stay,{m})]}));
+const said=sim?[T.intro].concat(...rows.map(r=>{const m=r.dataset.m;return[f(T.goes,{k:"999",m}),f(T.limitedCap,{m}),f(T.usedUpCap,{m})]})):[T.intro,T.rest].concat(...rows.map((r,i)=>{const {m,pause,turn}=r.dataset,start=f(T.newTurn,{s:turn});return pause?[start,pause]:[start,f(T.matched,{n:String(i+1),m}),f(T.stay,{m})]}));
 let fitW=-1;function fit(){const w=cap.offsetWidth;if(!w||w===fitW)return;fitW=w;const z=cap.cloneNode();z.removeAttribute("aria-live");z.style.cssText="position:absolute;visibility:hidden;left:0;top:0;min-height:0;width:"+w+"px";S.appendChild(z);let h=0;for(const s of said){z.textContent=s;h=Math.max(h,z.getBoundingClientRect().height)}z.remove();cap.style.minHeight=Math.ceil(h)+"px"}
 function lit(r){rows.forEach(x=>{x.classList.toggle("on",x===r);x.wire.classList.toggle("live",x===r)});wSrc.classList.toggle("live",!!r)}
 function tag(r,s){r.querySelector(".tag").textContent=s;r.classList.add("tagged");setTimeout(()=>r.classList.remove("tagged"),1600)}
@@ -795,6 +803,7 @@ async function trip(r,at){const c=carrier();again(src,"tick");await fly(c,wSrc,f
 const last=rows.findIndex(r=>r.dataset.k==="always");
 async function turn(i){const r=rows[i],k=r.dataset.k,m=r.dataset.m;who.textContent=who0;pill.textContent=pill0;lit(null);
 show(f(T.newTurn,{s:r.dataset.turn}));await wait(900);
+if(r.dataset.pause){const label=f(T.rule,{n:String(i+1)});pill.textContent=label;tag(r,label);show(r.dataset.pause);await wait(3000);return}
 await trip(r,async()=>{if(k==="intent"&&S.hasAttribute("data-cls")){pill.textContent=T.classifying;await wait(900)}
 for(let j=0;j<i&&!still;j++){rows[j].classList.add("scan");await wait(110);rows[j].classList.remove("scan")}
 const n=String(i+1);pill.textContent=k==="rest"?m:f(T.rule,{n});tag(r,k==="rest"?m:"✓ "+f(T.rule,{n}));show(k==="rest"?T.rest:f(T.matched,{n,m}))});
@@ -902,6 +911,7 @@ dd { margin: 0; color: var(--ink); overflow-wrap: anywhere; }
 .rt-accts li.open > small { display: block; }
 .rt-accts li.open > b { white-space: normal; overflow-wrap: anywhere; }
 .rt-accts li.scan { background: var(--bg2); }
+.rt-accts .pause { margin-inline-end: 6px; align-self: center; color: var(--ink); font-weight: 600; }
 .rt-accts li.on { border-color: var(--ink); }
 .rt-accts li.on .no { background: var(--ink); border-color: var(--ink); color: var(--card); }
 .rt-accts li.on .mc { border-color: var(--ink3); color: var(--ink); }
@@ -1120,6 +1130,7 @@ ${got.more ? `<a class="next" href="${esc(link({ page: qy.page + 1 }))}">${esc(t
     const cls = typeof g.classifier === "string" && g.classifier && rules.some((x) => typeof x.intent === "string" && x.intent) ? " data-cls" : "";
     const stays = g.affinity !== "off" ? " data-stays" : "";
     const said = { ...say, rest: say.rest.replace("{mode}", how).replace("{count}", String(members.length)) };
+    if (rules.some((r) => r.pause === true)) said.intro = t.pauseIntro;
     flow = stage("", cls + stays, "", t.rules, rows, said);
   } else if (shownSim > 1) {
     const weights = g.weights && typeof g.weights === "object" ? g.weights : {};

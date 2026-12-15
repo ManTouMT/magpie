@@ -1,5 +1,6 @@
 // node --test site/: shared routing groups (groups.js), on a D1 stood in
 // for by node:sqlite.
+import { runInNewContext } from "node:vm";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
@@ -572,4 +573,94 @@ test("groups: rules with where conditions are shown as conditions, never Always,
   const items = [...zh2.matchAll(/<li data-k="([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual(items, ["when", "when", "always"]);
   assert.equal(zh2.includes('data-k="rest"'), false);
+});
+
+test("groups: a pause excludes the model instead of sending it the turn in every language", async () => {
+  const s = setup();
+  const rule = { agents: ["codex"], use: "openai/alpha" };
+  const render = async (pause) => {
+    const group = { ...GROUP.group, members: ["openai/alpha", "openai/beta"], rules: [{ ...rule, pause }] };
+    return (await share(s, { group: { ...GROUP, group } })).id;
+  };
+  const use = await render(false);
+  const skip = await render(true);
+  for (const [lang, badge, caption] of [
+    ["en", "Pause", "Rule 1 excludes alpha. Only the remaining models can answer."],
+    ["zh", "暂停", "规则 1 暂停使用 alpha。只有其他模型可以回答。"],
+    ["ja", "一時停止", "ルール 1 で alpha を除外します。他のモデルだけが応答できます。"],
+  ]) {
+    const first = async (id) => {
+      const html = await (await page(req("GET", "/g/" + id, { lang }), s.env)).text();
+      return html.match(/<li data-k="when" data-turn="codex".*?<\/li>/)[0];
+    };
+    const normal = await first(use);
+    assert.ok(normal.includes('data-m="alpha"'));
+    assert.ok(!normal.includes("data-pause"));
+    const paused = await first(skip);
+    assert.ok(!paused.includes('data-m="alpha"'), paused);
+    assert.ok(paused.includes('data-action="pause"'));
+    assert.ok(paused.includes(">" + badge + "<"));
+    assert.ok(paused.includes('data-pause="' + caption + '"'));
+  }
+});
+
+test("groups: STAGE skips trips for two pause rules and animates a normal answer", async () => {
+  const s = setup();
+  const members = ["openai/alpha", "openai/beta", "openai/gamma"];
+  const rules = [
+    { agents: ["codex"], use: members[0], pause: true },
+    { images: true, use: members[1], pause: true },
+    { use: members[2] },
+  ];
+  const group = { ...GROUP.group, members, rules };
+  const got = await share(s, { group: { ...GROUP, group } });
+  const html = await (await page(req("GET", "/g/" + got.id, { lang: "en" }), s.env)).text();
+  const script = html.match(/\(\(\)=>\{const S=document.getElementById\("demo"\)[\s\S]*?\}\)\(\);/)[0];
+  const events = [];
+  const node = () => ({
+    classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+    querySelector: (sel) => sel === ".bar>i" ? null : node(),
+    getBoundingClientRect: () => ({}), getTotalLength: () => 0,
+    setAttribute() {}, appendChild() {}, addEventListener() {},
+  });
+  const rows = [...html.matchAll(/<li data-k="[^"]+"[^>]*>/g)].map(([tag], i) => {
+    const row = node();
+    row.dataset = Object.fromEntries([...tag.matchAll(/data-(\w+)="([^"]*)"/g)].map(([, k, v]) => [k, v]));
+    row.classList.add = (c) => { if (c === "land") events.push("land " + i); };
+    row.classList.toggle = (c, on) => { if (c === "on" && on) events.push("on " + i); };
+    return row;
+  });
+  assert.equal(rows.length, 3);
+  const cap = { ...node(), set textContent(s) { if (rows.some(r => r.dataset.pause === s)) events.push(s); } };
+  const demo = {
+    ...node(), dataset: { t: html.match(/id="demo"[^>]* data-t="([^"]+)"/)[1].replaceAll("&quot;", '"') },
+    querySelectorAll: () => rows, querySelector: (sel) => sel === ".rt-cap" ? cap : node(),
+    hasAttribute: () => false,
+  };
+  let frame;
+  runInNewContext(script, {
+    document: {
+      getElementById: () => demo,
+      createElementNS(_, tag) {
+        // Each trip starts by creating one packet. The return flight reuses it.
+        if (tag === "circle") events.push("trip");
+        return node();
+      },
+    },
+    matchMedia: () => ({ matches: false }),
+    IntersectionObserver: class { constructor(cb) { this.observe = () => cb([{ isIntersecting: true }]); } },
+    ResizeObserver: class { observe() {} },
+    setTimeout() {},
+    requestAnimationFrame(cb) { frame = cb; },
+  });
+  // Advance the real rules loop until the first landing, without wall-clock delays.
+  for (let ms = 50; ms <= 20000 && !events.includes("land 2"); ms += 50) {
+    frame(ms);
+    await new Promise(setImmediate);
+  }
+  assert.deepEqual(events, [
+    "Rule 1 excludes alpha. Only the remaining models can answer.",
+    "Rule 2 excludes beta. Only the remaining models can answer.",
+    "trip", "on 2", "land 2",
+  ]);
 });
