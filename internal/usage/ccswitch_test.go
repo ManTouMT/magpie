@@ -539,3 +539,11 @@ func heatCalls(h Heatmap) int {
 	}
 	return n
 }
+
+func TestCCSwitchHoldBackMorningOfEarliestRollupDay(t *testing.T) {
+	for _, tm := range []time.Time{time.Date(2026, 12, 20, 8, 30, 0, 0, time.Local), time.Date(2026, 12, 20, 15, 0, 0, 0, time.Local)} {
+		held, from := ccsHoldBack(tm, func(time.Time) []sessions.Call { return []sessions.Call{{Time: tm}} })
+		_ = from
+		_ = held
+	}
+}

@@ -773,11 +773,30 @@ func ccsHoldBack(from time.Time, logs func(time.Time) []sessions.Call) (held []s
 	if len(written) == 0 && len(days) == 0 {
 		return nil, first
 	}
-	if since.IsZero() || first.Add(-ccsNear).After(since) {
-		since = first.Add(-ccsNear)
+	// Expand the log lower bound independently from first. Daily rollups are
+	// timestamped at local noon, but session calls from the same day may start
+	// at local midnight.
+	var logSince time.Time
+	for _, r := range written {
+		v := r.at.Add(-ccsNear)
+		if logSince.IsZero() || v.Before(logSince) {
+			logSince = v
+		}
+	}
+	for key := range days {
+		date := strings.SplitN(key, "\x00", 2)[0]
+		if lt, err := time.ParseInLocation(time.DateOnly, date, time.Local); err == nil {
+			v := time.Date(lt.Year(), lt.Month(), lt.Day(), 0, 0, 0, 0, time.Local)
+			if logSince.IsZero() || v.Before(logSince) {
+				logSince = v
+			}
+		}
+	}
+	if logSince.IsZero() || (!first.IsZero() && first.Add(-ccsNear).Before(logSince)) {
+		logSince = first.Add(-ccsNear)
 	}
 	// the calls the gateway served are its rows' (ownCalls)
-	cs := ownCalls(logs(since))
+	cs := ownCalls(logs(logSince))
 	var seen []ccsSeen
 	var of []int // seen's calls, by their index in cs
 	for i, c := range cs {
