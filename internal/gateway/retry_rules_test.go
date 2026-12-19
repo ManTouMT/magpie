@@ -292,3 +292,32 @@ func TestLeftOutCodesTakeNoPatienceRound(t *testing.T) {
 		}
 	}
 }
+
+func TestRetryRulesCarriedWait(t *testing.T) {
+	for _, codes := range []string{"", "500-599"} {
+		t.Run("retry="+codes, func(t *testing.T) {
+			o := &overloadedBackend{replies: []reply{{529, "application/json", carriedOverloaded}, {200, "", codexAnswer}}}
+			oneCodexAccount(t, o)
+			retryRulesSet(t, -1, codes, "")
+			code, out := codexPost(t, oneAccountTurn)
+			if o.asked() != 1 || !strings.Contains(out, "server_is_overloaded") {
+				t.Errorf("got %d after %d asks, want one overload: %s", code, o.asked(), out)
+			}
+		})
+	}
+	r := retryRules{count: -1, retrySet: true, retry: codesOf("500-599")}
+	for _, x := range []struct {
+		header http.Header
+		body   string
+		want   time.Duration
+	}{
+		{nil, `{"error":{"headers":{"retry-after":"2"}}}`, 2 * time.Second},
+		{http.Header{"Retry-After": {"3"}}, carriedOverloaded, 3 * time.Second},
+	} {
+		// Exercise the fallback even when the default rules decline.
+		wait, ok := r.asksAgain(529, x.header, []byte(x.body), 0, func(int) (time.Duration, bool) { return 0, false })
+		if !ok || wait != x.want {
+			t.Errorf("got %v, %v; want %v, true", wait, ok, x.want)
+		}
+	}
+}

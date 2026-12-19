@@ -133,7 +133,7 @@ func (r retryRules) asksAgain(status int, header http.Header, body []byte, again
 		return 0, false
 	}
 	wait := min(retryPause<<min(again, 16), longestPause)
-	if d := retryAfter(header, time.Now()); d > 0 {
+	if d := retryAfter(withCarriedWait(header, body), time.Now()); d > 0 {
 		wait = max(wait, d)
 	}
 	if wait > longestPause {
