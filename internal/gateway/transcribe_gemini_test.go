@@ -234,7 +234,7 @@ func TestGeminiTranscriptSegments(t *testing.T) {
 		t.Fatal(err)
 	}
 	segs := tr.segments()
-	if len(tr.words) != 3 || len(segs) != 2 || segs[0].text != "你好 喜鹊" || segs[0].end != 1.0 || segs[1].text != "今天" || segs[1].start != 2.5 {
+	if len(tr.words) != 3 || len(segs) != 2 || segs[0].text != "你好 喜鹊" || segs[0].end != time.Second || segs[1].text != "今天" || segs[1].start != 2500*time.Millisecond {
 		t.Fatalf("words %+v, segments %+v", tr.words, segs)
 	}
 	if _, err := readGeminiTranscript([]byte(`{"status":"failed","steps":[]}`)); err == nil || !strings.Contains(err.Error(), "failed") {
@@ -253,5 +253,47 @@ func TestGeminiTranscribeOnVertexSaysWhy(t *testing.T) {
 	relay := provider.Provider{ID: "relay", Chat: "https://relay.example/v1", Key: "k"}
 	if geminiTranscribeBase(relay, "gemini-transcribe-1") != "" {
 		t.Fatal("a relay with an OpenAI-style API is asked there")
+	}
+}
+
+func TestGeminiTranscribeExactPause(t *testing.T) {
+	for _, x := range []struct {
+		end, start string
+		split      bool
+	}{
+		{"0.400", "1.399", false},
+		{"0.400", "1.400", true},
+		{"0.500", "1.500", true},
+		{"0.400", "1.401", true},
+		{"0.400000001", "1.400000000", false},
+	} {
+		t.Run(x.end+"-"+x.start, func(t *testing.T) {
+			tr, err := readGeminiTranscript([]byte(fmt.Sprintf(`{"steps":[{"content":[{"text":"one two","annotations":[
+ {"type":"word_info","text":"one","start_offset":"0s","end_offset":"%ss"},
+ {"type":"word_info","text":"two","start_offset":"%ss","end_offset":"2.000500s"}]}]}]}`, x.end, x.start)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := "00:00:00.000 --> 00:00:02.001\none two\n\n"
+			n := 1
+			if x.split {
+				n = 2
+				want = "00:00:00.000 --> 00:00:0" + x.end + "\none\n\n00:00:0" + x.start + " --> 00:00:02.001\ntwo\n\n"
+			}
+			vtt, _ := tr.openAI("vtt", "", false)
+			if string(vtt) != "WEBVTT\n\n"+want {
+				t.Errorf("VTT: %q", vtt)
+			}
+			srt, _ := tr.openAI("srt", "", false)
+			if string(srt) != "1\n"+strings.Replace(strings.ReplaceAll(want, ".", ","), "\n\n00:", "\n\n2\n00:", 1) {
+				t.Errorf("SRT: %q", srt)
+			}
+			out, _ := tr.openAI("verbose_json", "", true)
+			segs := gjson.GetBytes(out, "segments").Array()
+			if len(segs) != n || segs[0].Get("start").Raw != "0" || segs[n-1].Get("end").Float() != 2.0005 ||
+				x.split && (segs[0].Get("end").Float() != gjson.Parse(x.end).Float() || segs[1].Get("start").Float() != gjson.Parse(x.start).Float()) || gjson.GetBytes(out, "words.0.end").Float() != gjson.Parse(x.end).Float() {
+				t.Errorf("verbose_json: %s", out)
+			}
+		})
 	}
 }

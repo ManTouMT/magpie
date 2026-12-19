@@ -6,12 +6,11 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"math"
 	"mime"
 	"path"
 	"slices"
-	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/yetone/magpie/internal/catalog"
@@ -137,10 +136,10 @@ func (a *audioForm) geminiTranscription(model, base string) (*vendorAsk, string)
 		}}, ""
 }
 
-// geminiWord is a word Google timed, in seconds.
+// geminiWord is a word Google timed.
 type geminiWord struct {
 	text       string
-	start, end float64
+	start, end time.Duration
 	// from and to are the word's bytes in its block's text, -1 when
 	// Google gave none
 	from, to int
@@ -231,22 +230,23 @@ func readGeminiTranscript(b []byte) (geminiTranscript, error) {
 }
 
 // googleSeconds reads a protobuf Duration as JSON gives it, "1.250s".
-func googleSeconds(s string) (float64, bool) {
-	v, ok := strings.CutSuffix(strings.TrimSpace(s), "s")
-	if !ok {
+func googleSeconds(s string) (time.Duration, bool) {
+	s = strings.TrimSpace(s)
+	v, ok := strings.CutSuffix(s, "s")
+	if !ok || strings.Trim(v, "0123456789.+-") != "" {
 		return 0, false
 	}
-	f, err := strconv.ParseFloat(v, 64)
-	return f, err == nil && f >= 0 && !math.IsInf(f, 0)
+	d, err := time.ParseDuration(s)
+	return d, err == nil && d >= 0
 }
 
 // geminiSegmentPause is the silence between two words that starts a new
 // segment, when no sentence ended before it.
-const geminiSegmentPause = 1.0
+const geminiSegmentPause = time.Second
 
 // segment is a run of words: a sentence, or what is said between pauses.
 type segment struct {
-	start, end float64
+	start, end time.Duration
 	text       string
 }
 
@@ -301,18 +301,18 @@ func (t geminiTranscript) openAI(format, language string, words bool) ([]byte, s
 	case "verbose_json":
 		segs := []map[string]any{}
 		for i, s := range t.segments() {
-			segs = append(segs, map[string]any{"id": i, "seek": 0, "start": s.start, "end": s.end, "text": s.text,
+			segs = append(segs, map[string]any{"id": i, "seek": 0, "start": s.start.Seconds(), "end": s.end.Seconds(), "text": s.text,
 				"tokens": []int{}, "temperature": 0, "avg_logprob": 0, "compression_ratio": 0, "no_speech_prob": 0})
 		}
 		duration := 0.0
 		if n := len(t.words); n > 0 {
-			duration = t.words[n-1].end
+			duration = t.words[n-1].end.Seconds()
 		}
 		v := map[string]any{"task": "transcribe", "language": cmp.Or(t.lang, language), "duration": duration, "text": t.text, "segments": segs, "usage": usage}
 		if words {
 			ws := []map[string]any{}
 			for _, w := range t.words {
-				ws = append(ws, map[string]any{"word": w.text, "start": w.start, "end": w.end})
+				ws = append(ws, map[string]any{"word": w.text, "start": w.start.Seconds(), "end": w.end.Seconds()})
 			}
 			v["words"] = ws
 		}
@@ -344,8 +344,8 @@ func subtitles(segs []segment, vtt bool) string {
 
 // stamp is a time as a subtitle file writes it: 00:01:02,345 (SubRip) or
 // 00:01:02.345 (WebVTT).
-func stamp(sec float64, vtt bool) string {
-	ms := int64(math.Round(sec * 1000))
+func stamp(d time.Duration, vtt bool) string {
+	ms := d.Round(time.Millisecond).Milliseconds()
 	sep := ","
 	if vtt {
 		sep = "."
