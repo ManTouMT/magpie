@@ -41,15 +41,25 @@ window.restartSelf = async function (r, u) {
 // fromGitHub drops the mirror that failed and downloads from GitHub
 window.fromGitHub = async function (r) {
   if (updateBusy) return;
+  updateBusy = true;
+  const mine = seqOf(r) + 1;
+  updateSeq.set(r, mine);
   parts(r).dim();
+  let failed;
   try {
     prefs = await writingPrefs(api("settings/update-mirror", { mirror: "" }));
     await api(updatePath("update/install"), installFrom());
     updateLast = null;
-    renderSettings(); // the source row says GitHub, this one the download
   } catch (e) {
-    statusTErr(e);
-    renderUpdate(r);
+    failed = e;
+  } finally {
+    updateBusy = false;
+  }
+  if (failed) statusTErr(failed);
+  if (r.isConnected && seqOf(r) === mine) {
+    updateSeq.set(r, mine + 1);
+    if (failed) renderUpdate(r);
+    else renderSettings(); // the source row says GitHub, this one the download
   }
 };
 
@@ -57,7 +67,18 @@ window.fromGitHub = async function (r) {
 // buttons dimmed until the answer draws it again
 window.getUpdate = async function (r, u) {
   if (updateBusy) return;
+  updateBusy = true;
+  const mine = seqOf(r) + 1;
+  updateSeq.set(r, mine);
   parts(r).dim();
-  const a = await api(updatePath("update/install"), {}).catch((e) => ({ state: "error", error: e.message, current: u.current }));
-  if (r.isConnected) renderUpdate(r, a);
+  let a;
+  try {
+    a = await api(updatePath("update/install"), {}).catch((e) => ({ state: "error", error: e.message, current: u.current }));
+  } finally {
+    updateBusy = false;
+  }
+  if (r.isConnected && seqOf(r) === mine) {
+    updateSeq.set(r, mine + 1);
+    renderUpdate(r, a);
+  }
 };
