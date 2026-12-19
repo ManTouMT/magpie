@@ -472,8 +472,7 @@ func gatewayEach(agent, id string, cutoff time.Time, fn func(GatewayTurn) bool) 
 }
 
 // gatewayEachOrder streams recorded turns for agent/id since cutoff either
-// newest day first (newestFirst) or chronologically (oldest day first, with
-// any legacy per-turn .json files merged in timestamp order with turns.jsonl).
+// newest or oldest first, merging legacy files by request start time.
 // gatewayMu is held.
 func gatewayEachOrder(agent, id string, cutoff time.Time, newestFirst bool, fn func(GatewayTurn) bool) (cut bool, err error) {
 	days, err := gatewayDays(gatewayDir(), cutoff)
@@ -482,6 +481,12 @@ func gatewayEachOrder(agent, id string, cutoff time.Time, newestFirst bool, fn f
 	}
 	if !newestFirst {
 		slices.Reverse(days)
+	}
+	before := func(a, b time.Time) bool {
+		if newestFirst {
+			return a.After(b)
+		}
+		return a.Before(b)
 	}
 	more := true
 	keep := func(turn GatewayTurn) {
@@ -534,8 +539,8 @@ func gatewayEachOrder(agent, id string, cutoff time.Time, newestFirst bool, fn f
 				legacy = append(legacy, turn)
 			}
 		}
-		if !newestFirst && len(legacy) > 1 {
-			sort.SliceStable(legacy, func(i, j int) bool { return legacy[i].Time.Before(legacy[j].Time) })
+		if len(legacy) > 1 {
+			sort.SliceStable(legacy, func(i, j int) bool { return before(legacy[i].Time, legacy[j].Time) })
 		}
 		li := 0
 		if jsonlPath != "" {
@@ -554,23 +559,14 @@ func gatewayEachOrder(agent, id string, cutoff time.Time, newestFirst bool, fn f
 				return cut, err
 			}
 			cut = cut || end != info.Size()
-			scan := bufio.NewScanner(io.LimitReader(f, end))
-			scan.Buffer(make([]byte, 64<<10), gatewayTurnMax+1)
-			for more && scan.Scan() {
-				var turn GatewayTurn
-				if json.Unmarshal(scan.Bytes(), &turn) != nil {
-					f.Close()
-					return cut, errors.New("unreadable gateway conversation")
-				}
-				if !newestFirst {
-					for more && li < len(legacy) && !turn.Time.Before(legacy[li].Time) {
-						keep(legacy[li])
-						li++
-					}
+			err = gatewayReadDay(f, end, before, func(turn GatewayTurn) bool {
+				for more && li < len(legacy) && !before(turn.Time, legacy[li].Time) {
+					keep(legacy[li])
+					li++
 				}
 				keep(turn)
-			}
-			err = scan.Err()
+				return more
+			})
 			f.Close()
 			if err != nil {
 				return cut, err
@@ -582,6 +578,72 @@ func gatewayEachOrder(agent, id string, cutoff time.Time, newestFirst bool, fn f
 		}
 	}
 	return cut, nil
+}
+
+// Concurrent requests append in completion order. Index only timestamps and
+// byte ranges, never a whole day's messages. Read sequentially when possible.
+func gatewayReadDay(f *os.File, end int64, before func(time.Time, time.Time) bool, fn func(GatewayTurn) bool) error {
+	type line struct {
+		at     time.Time
+		offset int64
+		size   int
+	}
+	var lines []line
+	var offset int64
+	scan := bufio.NewScanner(io.NewSectionReader(f, 0, end))
+	scan.Buffer(make([]byte, 64<<10), gatewayTurnMax+1)
+	// Keep the newline (including CRLF) so offsets match the file.
+	scan.Split(func(data []byte, _ bool) (int, []byte, error) {
+		if i := bytes.IndexByte(data, '\n'); i >= 0 {
+			return i + 1, data[:i+1], nil
+		}
+		return 0, nil, nil
+	})
+	for scan.Scan() {
+		var header struct {
+			Time time.Time `json:"time"`
+		}
+		if json.Unmarshal(scan.Bytes(), &header) != nil {
+			return errors.New("unreadable gateway conversation")
+		}
+		lines = append(lines, line{header.Time, offset, len(scan.Bytes())})
+		offset += int64(len(scan.Bytes()))
+	}
+	if err := scan.Err(); err != nil {
+		return err
+	}
+	less := func(i, j int) bool { return before(lines[i].at, lines[j].at) }
+	ordered := sort.SliceIsSorted(lines, less)
+	var reader *bufio.Reader
+	if ordered {
+		reader = bufio.NewReader(f)
+	} else {
+		sort.SliceStable(lines, less)
+	}
+	var buf []byte
+	for _, l := range lines {
+		if cap(buf) < l.size {
+			buf = make([]byte, l.size)
+		}
+		buf = buf[:l.size]
+		var err error
+		if ordered {
+			_, err = io.ReadFull(reader, buf)
+		} else {
+			_, err = f.ReadAt(buf, l.offset)
+		}
+		if err != nil {
+			return err
+		}
+		var turn GatewayTurn
+		if json.Unmarshal(buf, &turn) != nil {
+			return errors.New("unreadable gateway conversation")
+		}
+		if !fn(turn) {
+			break
+		}
+	}
+	return nil
 }
 
 // readGatewayParts streams every part recorded of agent's session id in

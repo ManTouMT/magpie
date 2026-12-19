@@ -428,3 +428,67 @@ func TestGatewayPartialHistory(t *testing.T) {
 		}
 	}
 }
+
+func TestGatewayTranscriptStartOrder(t *testing.T) {
+	gatewayHome(t)
+	if err := SetGatewayRecording(true, false); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().UTC().Truncate(24 * time.Hour)
+	save := func(n int, label string) {
+		turn := GatewayTurn{Agent: "pi", Session: "order", Time: at.Add(time.Duration(n) * time.Second), Output: []Part{{Role: "assistant", Kind: "text", Text: label + " " + strings.Repeat("x", 5000)}}}
+		if err := SaveGatewayTurn(turn); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save(-1, "prior")
+	save(100, "turn100")
+	for i := 1; i < 100; i++ {
+		save(i, fmt.Sprintf("turn%03d", i))
+	}
+	save(1, "equal")
+	first, err := GatewayTranscript("pi", "order")
+	if err != nil || !first.Tail {
+		t.Fatalf("first page: tail=%v err=%v", first.Tail, err)
+	}
+	second, err := GatewayTranscriptAfter("pi", "order", first.Next())
+	if err != nil || second.Tail {
+		t.Fatalf("second page: tail=%v err=%v", second.Tail, err)
+	}
+	var got []string
+	for _, p := range append(first.Parts, second.Parts...) {
+		got = append(got, strings.Fields(p.Text)[0])
+	}
+	want := []string{"prior", "turn001", "equal"}
+	for i := 2; i <= 100; i++ {
+		want = append(want, fmt.Sprintf("turn%03d", i))
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("pages: %v", got)
+	}
+	var md strings.Builder
+	if err := WriteGatewaySessionMarkdownKept(&md, Session{Agent: "pi", ID: "order"}, "Pi", KeepAll); err != nil {
+		t.Fatal(err)
+	}
+	pos := -1
+	for _, label := range want {
+		next := strings.Index(md.String(), label+" ")
+		if next <= pos {
+			t.Errorf("markdown out of order at %s", label)
+			break
+		}
+		pos = next
+	}
+	got = nil
+	gatewayMu.Lock()
+	_, err = gatewayEach("pi", "order", time.Time{}, func(turn GatewayTurn) bool {
+		got = append(got, strings.Fields(turn.Output[0].Text)[0])
+		return true
+	})
+	gatewayMu.Unlock()
+	slices.Reverse(want)
+	want[99], want[100] = "turn001", "equal" // ties keep append order
+	if err != nil || !slices.Equal(got, want) {
+		t.Errorf("newest first: %v err=%v", got, err)
+	}
+}
