@@ -164,6 +164,7 @@ func KeepShared(d SharedDay) error {
 	if d.Name != "" && d.Day >= latestDay(d.Computer) {
 		edit.WriteAtomic(nameFile(d.Computer), []byte(d.Name))
 	}
+	passedAs.Store(&passedFrom{})
 	return os.Chmod(f, 0o600)
 }
 
