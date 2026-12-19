@@ -712,9 +712,14 @@ func ixGeminiReply(w http.ResponseWriter, r *http.Request, p provider.Provider, 
 	rd := ixReader{model: model, emit: emit, steps: map[int64]*ixStep{}}
 	var failed string
 	if ct := res.Header.Get("Content-Type"); strings.HasPrefix(ct, "application/json") {
-		b, err := io.ReadAll(io.LimitReader(res.Body, 64<<20))
+		const maxBody = 64 << 20
+		b, err := io.ReadAll(io.LimitReader(res.Body, maxBody+1))
 		if err != nil {
 			failed = cutMidReply(p.Name, err)
+		} else if len(b) > maxBody {
+			failed = cutMidReply(p.Name, errors.New("Interactions response exceeds 64 MiB"))
+		} else if !json.Valid(b) || bytes.TrimSpace(b)[0] != '{' {
+			failed = cutMidReply(p.Name, errors.New("expected a complete Interactions JSON object"))
 		} else {
 			failed = rd.whole(gjson.ParseBytes(b))
 		}

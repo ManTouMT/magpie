@@ -417,3 +417,28 @@ func TestCopilotInteractionsKeepsTheUsersAPI(t *testing.T) {
 		t.Fatalf("Copilot was asked %v", got)
 	}
 }
+
+func TestCopilotInteractionsJSONDocument(t *testing.T) {
+	const prefix = `{"steps":[{"type":"model_output","content":[{"type":"text","text":"sample-text"}]},`
+	for _, tc := range []struct {
+		name, body string
+		want       int
+	}{
+		{"truncated", prefix, 502},
+		{"array", "[]", 502},
+		{"null", "null", 502},
+		{"completed", strings.TrimSuffix(prefix, ",") + `],"status":"completed"}`, 200},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, stream := range []bool{false, true} {
+				w := httptest.NewRecorder()
+				res := &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(tc.body))}
+				code, _ := ixGeminiReply(w, httptest.NewRequest("POST", "/", nil), provider.Provider{Name: "copilot"}, "gemini", stream, res, &Usage{})
+				body := w.Body.String()
+				if code != tc.want || w.Code != tc.want || strings.Contains(body, "sample-text") != (tc.want == 200) || strings.Contains(body, "STOP") != (tc.want == 200) {
+					t.Errorf("stream=%v code=%d HTTP %d: %s", stream, code, w.Code, body)
+				}
+			}
+		})
+	}
+}
