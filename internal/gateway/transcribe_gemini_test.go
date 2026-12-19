@@ -149,6 +149,31 @@ func TestGeminiTranscribeVerboseJSON(t *testing.T) {
 	}
 }
 
+func TestGeminiTranscribeVTTEscapes(t *testing.T) {
+	const plain = "x < 10, a & b > c, &lt; -->"
+	const escaped = "x &lt; 10, a &amp; b &gt; c, &amp;lt; --&gt;"
+	tr, err := readGeminiTranscript([]byte(fmt.Sprintf(`{"steps":[{"content":[{"text":%q,"annotations":[{"type":"word_info","text":%q,"start_offset":"0s","end_offset":"1s"}]}]}]}`, plain, plain)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for format, want := range map[string]string{
+		"vtt":  "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\n" + escaped + "\n\n",
+		"srt":  "1\n00:00:00,000 --> 00:00:01,000\n" + plain + "\n\n",
+		"text": plain,
+	} {
+		out, _ := tr.openAI(format, "", false)
+		if string(out) != want {
+			t.Errorf("%s: got %q, want %q", format, out, want)
+		}
+	}
+	for _, format := range []string{"json", "verbose_json"} {
+		out, _ := tr.openAI(format, "", false)
+		if gjson.GetBytes(out, "text").String() != plain || format == "verbose_json" && gjson.GetBytes(out, "segments.0.text").String() != plain {
+			t.Errorf("%s: %s", format, out)
+		}
+	}
+}
+
 // Every other format: json (no timestamps asked, so Google's default
 // mode, and the language as a language code), text, srt and vtt (timed,
 // so verbatim with words); verbose_json without words asked has its
