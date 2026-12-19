@@ -90,7 +90,7 @@ type GatewayTurn struct {
 	Input   []Part    `json:"input"`
 	Output  []Part    `json:"output"`
 	Cut     bool      `json:"cut,omitempty"`
-	// History counts non-system parts retained before the new question
+	// History counts non-system parts retained before the new question or tool results
 	// when the input budget cut the replayed history short.
 	History int `json:"history,omitempty"`
 }
@@ -172,6 +172,13 @@ func gatewayBoundHistory(parts []Part, asked bool) ([]Part, bool, int) {
 		if len(idx) != 0 {
 			start = idx[len(idx)-1]
 			for start > 0 && parts[start-1].Role == "user" {
+				start--
+			}
+		} else if n := len(parts); n > 0 && parts[n-1].Kind == "tool_result" {
+			// A tool continuation replays history up to its final results.
+			// Mark that boundary before the budget can cut the tool call.
+			start = n
+			for start > 0 && parts[start-1].Kind == "tool_result" {
 				start--
 			}
 		}

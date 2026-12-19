@@ -428,3 +428,52 @@ func TestGatewayPartialHistory(t *testing.T) {
 		}
 	}
 }
+
+func TestGatewayToolContinuationHistory(t *testing.T) {
+	gatewayHome(t)
+	if err := SetGatewayRecording(true, false); err != nil {
+		t.Fatal(err)
+	}
+	q := Part{Role: "user", Kind: "text", Text: "find the lighthouse"}
+	call := Part{Role: "assistant", Kind: "tool_use", Name: "find", Text: strings.Repeat("arg ", 2000)}
+	result := Part{Role: "tool", Kind: "tool_result", Text: "found the tower"}
+	for _, size := range []int{50000, 60000} {
+		for _, repeat := range []bool{false, true} {
+			id := fmt.Sprintf("%d/%t", size, repeat)
+			sys := Part{Role: "system", Kind: "text", Text: strings.Repeat("s", size)}
+			turn := GatewayTurn{Agent: "pi", Session: id, Time: time.Now(), Input: []Part{sys, q}, Output: []Part{call}}
+			if err := SaveGatewayTurn(turn); err != nil {
+				t.Fatal(err)
+			}
+			turn.Input, turn.Output = []Part{sys, q, call, result}, nil
+			wantQuestions, wantResults := 1, 1
+			if size == 60000 {
+				wantResults = 0
+			}
+			if repeat {
+				turn.Input = append(turn.Input, q)
+				wantQuestions++
+			}
+			if err := SaveGatewayTurn(turn); err != nil {
+				t.Fatal(err)
+			}
+			tr, err := GatewayTranscript("pi", id)
+			if err != nil || tr.Cut != (size == 60000) {
+				t.Fatalf("%s: cut=%v err=%v", id, tr.Cut, err)
+			}
+			var md strings.Builder
+			if err := WriteGatewaySessionMarkdownKept(&md, Session{Agent: "pi", ID: id}, "Pi", KeepAll); err != nil {
+				t.Fatal(err)
+			}
+			var texts []string
+			for _, p := range tr.Parts {
+				texts = append(texts, p.Text)
+			}
+			for name, text := range map[string]string{"transcript": strings.Join(texts, "\n"), "markdown": md.String()} {
+				if nq, nr := strings.Count(text, q.Text), strings.Count(text, result.Text); nq != wantQuestions || nr != wantResults {
+					t.Errorf("%s %s: questions=%d results=%d, want %d/%d", id, name, nq, nr, wantQuestions, wantResults)
+				}
+			}
+		}
+	}
+}
