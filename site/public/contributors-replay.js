@@ -391,7 +391,7 @@
     // --- the history so far, by step ---
     let pos = 0, T = 0, ei = 0, vi = -1, placed = 0, ahead = 0;
     // someone the list sent here (show, below): their face glows blue
-    let found = -1, foundAt = 0, foundY = NaN, foundStill = 0, foundAsked = 0, foundX = 0, foundYs = 0, hovering = false;
+    let found = -1, foundAt = 0, foundY = NaN, foundStill = 0, foundAsked = 0, foundX = 0, foundYs = 0, foundR = 0, hovering = false;
     const slot = new Int32Array(N).fill(-1), order = [], born = new Float64Array(N), lit = new Float64Array(N);
     let threads = [], rings = [], waves = [], litNow = [], cam = MAXPX, panX = 0, panY = 0, feedAt = 0, lastBeat = -1, lastPhrase = -1;
     const reset = () => {
@@ -664,6 +664,7 @@
     let birdAt = "";
 
     const draw = (now, moving) => {
+      foundR = 0;
       const k = level(pos);
       const beat = playing && !still.matches && k >= KICK ? Math.pow(Math.max(0, 1 - (pos % 4) / 1.6), 2) : 0;
       const s = cam * (1 + .01 * beat * k), r = cam * .44;
@@ -807,7 +808,7 @@
             busy = true;
           }
           const rr = Math.max(r * 1.6, 7) * (1 + .14 * (g - FOUND_REST) / (1 - FOUND_REST));
-          foundX = x; foundYs = y;
+          foundX = x; foundYs = y; foundR = rr;
           ctx.save();
           ctx.globalAlpha = .35 + .5 * g;
           ctx.shadowColor = C.find;
@@ -981,6 +982,10 @@
     const under = (e) => {
       const b = stageRect || (stageRect = stage.getBoundingClientRect());
       const mx = e.clientX - b.left, my = e.clientY - b.top;
+      // The enlarged face is painted last, above neighboring cells.
+      if (found >= 0 && foundR > 0 && Math.hypot(mx - foundX, my - foundYs) <= foundR) {
+        return { i: found, mx, my };
+      }
       const s = cam, wx = (mx - cx) / s + panX, wy = (my - cy) / s + panY;
       let best = -1, bd = .3;
       const gx0 = Math.floor(wx), gy0 = Math.floor(wy), lim = Math.min(order.length, cells.length);
@@ -1150,7 +1155,7 @@
         if (playing) play(false);
         if (pos < STEPS) seek(STEPS, now);
         loadFirst(i);
-        found = i; foundAt = 0; foundAsked = now; foundY = NaN; foundStill = 0; hovering = false;
+        found = i; foundR = 0; foundAt = 0; foundAsked = now; foundY = NaN; foundStill = 0; hovering = false;
         tipFor = -1;
         // a reader's own view goes to the face, at their zoom
         const n = slot[i];
