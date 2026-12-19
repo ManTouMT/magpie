@@ -136,3 +136,39 @@ func TestKeyRemovedOrAddedLiftsWhatWasKeptOfIt(t *testing.T) {
 		t.Fatalf("renamed: lifted %v", lifted)
 	}
 }
+
+func TestKeysChangedLiftsBareProviderWhenAddedKeyIsSoleEnabled(t *testing.T) {
+	sandboxHome(t)
+	old := liftRests
+	defer func() { liftRests = old }()
+	for _, tc := range []struct {
+		name          string
+		before, after provider.Provider
+		bare          bool
+	}{
+		{"disabled", provider.Provider{ID: "p", Chat: "http://127.0.0.1:1", Keys: []provider.KeyAccount{{Key: "K1", Off: true}}}, provider.Provider{ID: "p", Chat: "http://127.0.0.1:1", Keys: []provider.KeyAccount{{Key: "K1", Off: true}, {Key: "K2", Off: false}}}, true},
+		{"empty", provider.Provider{ID: "p", Chat: "http://127.0.0.1:1"}, provider.Provider{ID: "p", Chat: "http://127.0.0.1:1", Keys: []provider.KeyAccount{{Key: "K1", Off: false}}}, true},
+		{"two", provider.Provider{ID: "p", Chat: "http://127.0.0.1:1", Keys: []provider.KeyAccount{{Key: "K1", Off: false}}}, provider.Provider{ID: "p", Chat: "http://127.0.0.1:1", Keys: []provider.KeyAccount{{Key: "K1", Off: false}, {Key: "K2", Off: false}}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := provider.Save(tc.before); err != nil {
+				t.Fatal(err)
+			}
+			b := keyRefs("p")
+			if err := provider.Save(tc.after); err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			liftRests = func(k []string) { got = append(got, k...) }
+			keysChanged("p", b)
+			newKey := "K2"
+			if tc.name == "empty" {
+				newKey = "K1"
+			}
+			k := "p#" + provider.KeyID(newKey)
+			if !slices.Contains(got, k) || tc.bare != slices.Contains(got, "p") {
+				t.Fatalf("lifted %v", got)
+			}
+		})
+	}
+}

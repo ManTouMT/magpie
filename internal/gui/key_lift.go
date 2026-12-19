@@ -44,9 +44,22 @@ func keysChanged(id string, before map[string]bool) {
 		return
 	}
 	var keys []string
+	nowOn := 0
+	for _, enabled := range now {
+		if enabled {
+			nowOn++
+		}
+	}
 	for ref := range now {
 		if _, had := before[ref]; !had {
 			keys = append(keys, id+"#"+ref)
+			// A newly added enabled key becomes the provider's bare RestKey
+			// when it is the sole enabled key. Lift that entry as well.
+			if now[ref] {
+				if nowOn == 1 {
+					keys = append(keys, id)
+				}
+			}
 		}
 	}
 	on := 0
