@@ -96,8 +96,16 @@ type searcher struct {
 }
 
 type searchPage struct {
-	Total int          `json:"total_count"`
-	Items []searchItem `json:"items"`
+	Incomplete bool         `json:"incomplete_results"`
+	Total      int          `json:"total_count"`
+	Items      []searchItem `json:"items"`
+}
+
+func (p searchPage) partial() error {
+	if p.Incomplete {
+		return errors.New("GitHub returned incomplete search results")
+	}
+	return nil
 }
 
 // page is one page of q, most starred first. A page GitHub refused for
@@ -159,20 +167,22 @@ func (s *searcher) slice(q string, dated bool, lo, hi time.Time, first *searchPa
 		first = &p
 	}
 	if first.Total >= taggedCap {
-		return s.split(q, dated, lo, hi, first.Items)
+		items, err := s.split(q, dated, lo, hi, first.Items)
+		return items, errors.Join(first.partial(), err)
 	}
 	// the first page is there however few it holds
 	pages := max(min((first.Total+taggedPage-1)/taggedPage, taggedCap/taggedPage), 1)
 	got := make([][]searchItem, pages+1)
 	got[1] = first.Items
 	errs := make([]error, pages+1)
+	errs[1] = first.partial()
 	var wg sync.WaitGroup
 	for n := 2; n <= pages; n++ {
 		wg.Add(1)
 		go func(n int) {
 			defer wg.Done()
 			p, err := s.page(ask, n)
-			got[n], errs[n] = p.Items, err
+			got[n], errs[n] = p.Items, errors.Join(err, p.partial())
 		}(n)
 	}
 	wg.Wait()

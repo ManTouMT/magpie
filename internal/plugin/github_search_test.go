@@ -337,3 +337,42 @@ func TestTaggedReposWaitsOutSearchLimit(t *testing.T) {
 		t.Fatalf("limited for an hour: %v %v", err, repoNames(l))
 	}
 }
+
+func TestTaggedReposIncompleteSearch(t *testing.T) {
+	for _, tc := range []string{"first", "later", "dated", "split parent", "complete"} {
+		t.Run(tc, func(t *testing.T) {
+			g := serveBig(t, nil)
+			g.mu.Lock()
+			g.answer = func(w http.ResponseWriter, q url.Values) bool {
+				query := q.Get("q")
+				total := 0
+				incomplete := false
+				switch tc {
+				case "first":
+					incomplete = true
+				case "later":
+					if q.Get("page") == "1" {
+						total = taggedPage + 1
+					} else {
+						incomplete = true
+					}
+				case "dated", "split parent":
+					if query == taggedQuery || query == taggedQuery+" stars:0" {
+						total = taggedCap
+						incomplete = tc == "split parent" && query == taggedQuery
+					} else if strings.Contains(query, " created:") {
+						incomplete = tc == "dated"
+					}
+				}
+				fmt.Fprintf(w, `{"total_count":%d,"items":[],"incomplete_results":%t}`, total, incomplete)
+				return true
+			}
+			g.mu.Unlock()
+			l, whole, why, err := askTagged(context.Background(), []Tagged{{Repo: "old/p"}})
+			var partial *taggedPartial
+			if err != nil || (tc == "complete" && (!whole || why != nil || len(l) != 0)) || (tc != "complete" && (whole || !errors.As(why, &partial) || len(l) != 1 || l[0].Repo != "old/p")) {
+				t.Fatalf("repos=%v whole=%v why=%v err=%v", repoNames(l), whole, why, err)
+			}
+		})
+	}
+}
