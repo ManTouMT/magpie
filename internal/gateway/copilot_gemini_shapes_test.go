@@ -226,3 +226,30 @@ func TestMergeUnionKeepsSiblingProperties(t *testing.T) {
 		t.Fatalf("nullable opt missing properties: %#v", inner)
 	}
 }
+
+func TestCopilotGeminiRootUnionReferences(t *testing.T) {
+	const city = `{"properties":{"city":{"type":"string"},"kind":{"type":["string","null"]}},"required":["city"]}`
+	const zip = `{"properties":{"zip":{"type":"integer"},"kind":{"type":["string","null"]}},"required":["zip"]}`
+	const defs = `"$defs":{"A":` + city + `,"Alias":{"$ref":"#/$defs/A"},"Self":{"$ref":"#/$defs/Self"},
+		"Loop":{"oneOf":[{"$ref":"#/$defs/Loop"},{"$ref":"#/$defs/A"}]}},
+		"definitions":{"B":` + zip + `},`
+	for _, tc := range []struct{ name, schema string }{
+		{"inline", `{"oneOf":[` + city + `,` + zip + `]}`},
+		{"refs", `{` + defs + `"oneOf":[{"$ref":"#/$defs/A"},{"$ref":"#/definitions/B"}]}`},
+		{"chain", `{` + defs + `"anyOf":[{"$ref":"#/$defs/Alias"},{"$ref":"#/definitions/B"}]}`},
+		{"cycles", `{` + defs + `"oneOf":[{"$ref":"#/$defs/Self"},{"$ref":"#/$defs/Loop"},{"$ref":"#/definitions/B"}]}`},
+		{"nested anyOf cycle", `{` + strings.Replace(defs, "oneOf", "anyOf", 1) + `"oneOf":[{"$ref":"#/$defs/Loop"},{"$ref":"#/definitions/B"}]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var s map[string]any
+			if err := json.Unmarshal([]byte(tc.schema), &s); err != nil {
+				t.Fatal(err)
+			}
+			shapeForGemini(s, true, s)
+			props, _ := s["properties"].(map[string]any)
+			if s["type"] != "object" || s["required"] != nil || s["oneOf"] != nil || s["anyOf"] != nil || props["city"] == nil || props["zip"] == nil || props["kind"] == nil {
+				t.Fatalf("bad root: %v", s)
+			}
+		})
+	}
+}

@@ -78,11 +78,22 @@ func copilotGeminiToolShapes(p provider.Provider, to provider.Protocol, body []b
 	return append(out, body[tools.Index+len(tools.Raw):]...)
 }
 
-// shapeForGemini rewrites schema s in place, below first, and says whether
+// shapeForGemini rewrites schema s in place and says whether
 // it changed anything.
 func shapeForGemini(s map[string]any, root bool, top map[string]any) bool {
 	changed := false
-	// children first, so a union is judged on branches already fit
+	// Collect root fields before mergeUnion can drop a nested anyOf
+	// with an unresolved (e.g. cyclic) branch.
+	if root {
+		if alts, ok := s["oneOf"].([]any); ok {
+			flattenRootUnion(s, "oneOf", alts, top)
+			changed = true
+		} else if alts, ok := s["anyOf"].([]any); ok && s["type"] == nil {
+			flattenRootUnion(s, "anyOf", alts, top)
+			changed = true
+		}
+	}
+	// children first, so a nested union is judged on branches already fit
 	for _, k := range []string{"properties", "patternProperties", "$defs", "definitions"} {
 		if m, ok := s[k].(map[string]any); ok {
 			for _, v := range m {
@@ -152,17 +163,8 @@ func shapeForGemini(s map[string]any, root bool, top map[string]any) bool {
 		changed = true
 	}
 
-	// a union
-	if alts, ok := s["oneOf"].([]any); ok && root {
-		flattenRootUnion(s, "oneOf", alts)
-		changed = true
-	} else if alts, ok := s["anyOf"].([]any); ok {
-		if root && s["type"] == nil {
-			flattenRootUnion(s, "anyOf", alts)
-			changed = true
-		} else {
-			changed = mergeUnion(s, "anyOf", alts, top) || changed
-		}
+	if alts, ok := s["anyOf"].([]any); ok {
+		changed = mergeUnion(s, "anyOf", alts, top) || changed
 	}
 
 	if s["type"] == "object" {
@@ -211,17 +213,32 @@ func tupleItems(prefix []any) any {
 // flattenRootUnion turns a root union into an object holding every object
 // branch's properties; no branch's required list survives, since another
 // branch may be the one used.
-func flattenRootUnion(s map[string]any, key string, alts []any) {
+func flattenRootUnion(s map[string]any, key string, alts []any, top map[string]any) {
 	props := map[string]any{}
-	for _, a := range alts {
-		m, _ := a.(map[string]any)
-		if ps, ok := m["properties"].(map[string]any); ok {
-			for n, v := range ps {
-				if _, has := props[n]; !has {
-					props[n] = v
-				}
+	seen := map[string]bool{}
+	var collect func(map[string]any)
+	collect = func(m map[string]any) {
+		// As with inline branches, the first definition of a field wins.
+		ps, _ := m["properties"].(map[string]any)
+		for n, v := range ps {
+			if _, has := props[n]; !has {
+				props[n] = v
 			}
 		}
+		if ref, ok := m["$ref"].(string); ok && !seen[ref] {
+			seen[ref] = true
+			collect(localTarget(top, ref))
+		}
+		for _, k := range []string{"oneOf", "anyOf"} {
+			for _, a := range asList(m[k]) {
+				branch, _ := a.(map[string]any)
+				collect(branch)
+			}
+		}
+	}
+	for _, a := range alts {
+		m, _ := a.(map[string]any)
+		collect(m)
 	}
 	if own, ok := s["properties"].(map[string]any); ok {
 		for n, v := range own {
@@ -421,10 +438,8 @@ func guessType(m map[string]any) string {
 	return ""
 }
 
-// derefLocal is a copy of the schema a local reference ("#/$defs/X" or
-// "#/definitions/X") names in top, nil when it is anything else or the
-// copy refers on (a cycle is never followed).
-func derefLocal(top map[string]any, ref string) map[string]any {
+// localTarget borrows a definition for read-only traversal.
+func localTarget(top map[string]any, ref string) map[string]any {
 	var defs any
 	switch {
 	case strings.HasPrefix(ref, "#/$defs/"):
@@ -436,6 +451,14 @@ func derefLocal(top map[string]any, ref string) map[string]any {
 	}
 	m, _ := defs.(map[string]any)
 	target, _ := m[ref].(map[string]any)
+	return target
+}
+
+// derefLocal is a copy of the schema a local reference ("#/$defs/X" or
+// "#/definitions/X") names in top, nil when it is anything else or the
+// copy refers on (a cycle is never followed).
+func derefLocal(top map[string]any, ref string) map[string]any {
+	target := localTarget(top, ref)
 	if target == nil {
 		return nil
 	}
