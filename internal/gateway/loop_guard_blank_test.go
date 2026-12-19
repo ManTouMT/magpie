@@ -373,3 +373,24 @@ func TestLoopGuardFindsRepetitiveNonBlankArguments(t *testing.T) {
 		}
 	}
 }
+
+func TestLoopGuardArgLoopResetsAcrossAnthropicToolCalls(t *testing.T) {
+	if !eventArgBoundary([]byte(`{"type":"content_block_stop","text":"content_block_stop"}`), false) {
+		t.Fatal("boundary")
+	}
+	if eventArgBoundary([]byte(`{"type":"content_block_delta","text":"content_block_stop"}`), false) {
+		t.Fatal("literal reset")
+	}
+}
+func TestLoopGuardArgLoopResetsAcrossResponsesToolCalls(t *testing.T) {
+	for _, typ := range []string{"response.function_call_arguments.done", "response.output_item.added"} {
+		if !eventArgBoundary([]byte(`{"type":"`+typ+`"}`), typ == "response.output_item.added") {
+			t.Fatalf("%s", typ)
+		}
+	}
+}
+func TestLoopGuardArgLoopIsolatesChatToolCallIndices(t *testing.T) {
+	if eventArgBoundary([]byte(`{"type":"chat.completion.chunk"}`), false) {
+		t.Fatal("chat boundary")
+	}
+}

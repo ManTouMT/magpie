@@ -3,6 +3,7 @@ package gateway
 import (
 	"bytes"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -32,11 +33,12 @@ import (
 // At least 128 full units repeat a block at least four times. Numeric and
 // code-only lines must match too; progress past unitKept bytes counts.
 type loopGuard struct {
-	pending []byte // what came of an event not yet whole
-	think   unitRun
-	text    unitRun
-	args    blankRun
-	argLoop *argRepeatRun
+	pending  []byte // what came of an event not yet whole
+	think    unitRun
+	text     unitRun
+	args     blankRun
+	argLoop  *argRepeatRun
+	argLoops map[int]*argRepeatRun
 	// spoke: the reply has said something the agent acts on, a text or a
 	// call, which a reply asked again would say twice
 	spoke bool
@@ -398,15 +400,38 @@ func (g *loopGuard) feed(b []byte) (loopTrip, bool) {
 		ev := p[:end]
 		think, text, args, raw := eventSays(ev)
 		p = p[end:]
+		// Argument repetition is scoped to one streamed tool call. Protocol
+		// start/stop events delimit calls; clear parser tails at both edges.
+		if (g.argLoop != nil || len(g.argLoops) > 0) && eventArgBoundary(ev, true) {
+			if g.argLoop != nil {
+				*g.argLoop = argRepeatRun{}
+			}
+			for _, r := range g.argLoops {
+				*r = argRepeatRun{}
+			}
+		}
 		if args != "" {
 			if g.args.add(args, !raw) {
 				g.keep(p, own)
 				return loopTrip{blank: true, window: g.args.n}, true
 			}
-			if g.argLoop == nil {
-				g.argLoop = &argRepeatRun{}
+			run := g.argLoop
+			if idx, ok := chatArgIndex(ev); ok && idx > 0 {
+				if g.argLoops == nil {
+					g.argLoops = make(map[int]*argRepeatRun)
+				}
+				run = g.argLoops[idx]
+				if run == nil {
+					run = &argRepeatRun{}
+					g.argLoops[idx] = run
+				}
+			} else {
+				if run == nil {
+					run = &argRepeatRun{}
+					g.argLoop = run
+				}
 			}
-			if t, ok := g.argLoop.add(args, !raw); ok {
+			if t, ok := run.add(args, !raw); ok {
 				g.keep(p, own)
 				return t, true
 			}
@@ -432,12 +457,88 @@ func (g *loopGuard) feed(b []byte) (loopTrip, bool) {
 				return t, true
 			}
 		}
+		if (g.argLoop != nil || len(g.argLoops) > 0) && eventArgBoundary(ev, false) && g.argLoop != nil {
+			*g.argLoop = argRepeatRun{}
+		}
+		if (g.argLoop != nil || len(g.argLoops) > 0) && eventArgBoundary(ev, false) {
+			for _, r := range g.argLoops {
+				*r = argRepeatRun{}
+			}
+		}
 	}
 	if len(p) > pendingMost {
 		p = nil
 	}
 	g.keep(p, own)
 	return loopTrip{}, false
+}
+
+func eventArgBoundary(ev []byte, start bool) bool {
+	_, data := eventPartsBytes(ev)
+	raw := trimJSON(data)
+	if len(raw) == 0 {
+		raw = trimJSON(ev)
+	}
+	if len(raw) < 2 || raw[0] != '{' {
+		return false
+	}
+	typ := trimJSON(memberOrNil(raw, "type"))
+	if len(typ) < 2 || typ[0] != '"' || typ[len(typ)-1] != '"' {
+		return false
+	}
+	if start {
+		return bytes.Equal(typ, []byte(`"content_block_start"`)) || bytes.Equal(typ, []byte(`"response.output_item.added"`))
+	}
+	return bytes.Equal(typ, []byte(`"content_block_stop"`)) || bytes.Equal(typ, []byte(`"response.output_item.done"`)) || bytes.Equal(typ, []byte(`"response.function_call_arguments.done"`)) || bytes.Equal(typ, []byte(`"response.custom_tool_call_input.done"`))
+}
+
+func chatArgIndex(ev []byte) (int, bool) {
+	_, data := eventPartsBytes(ev)
+	raw := trimJSON(data)
+	if len(raw) < 2 || raw[0] != '{' {
+		return 0, false
+	}
+	var choices []byte
+	eachMember(raw, func(k, v []byte) bool {
+		if keyIs(k, "choices") {
+			choices = v
+		}
+		return true
+	})
+	if c := trimJSON(choices); len(c) < 2 || c[0] != '[' {
+		return 0, false
+	}
+	var idx int
+	found := false
+	eachElement(trimJSON(choices), func(el []byte) bool {
+		var d []byte
+		eachMember(el, func(k, v []byte) bool {
+			if keyIs(k, "delta") {
+				d = v
+			}
+			return true
+		})
+		var calls []byte
+		eachMember(d, func(k, v []byte) bool {
+			if keyIs(k, "tool_calls") {
+				calls = v
+			}
+			return true
+		})
+		if c := trimJSON(calls); len(c) < 2 || c[0] != '[' {
+			return true
+		}
+		eachElement(trimJSON(calls), func(c []byte) bool {
+			v := trimJSON(memberOrNil(c, "index"))
+			if n, err := strconv.Atoi(string(v)); err == nil {
+				idx = n
+				found = true
+			}
+			return false
+		})
+		return false
+	})
+	return idx, found
 }
 
 // keep holds p, what is left unread, as pending: its own bytes when own
