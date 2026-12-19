@@ -539,3 +539,11 @@ func heatCalls(h Heatmap) int {
 	}
 	return n
 }
+
+func TestCCSwitchRollupNotSuppressedByErroredSessionCall(t *testing.T) {
+	d := ccsDay{date: "2026-12-20", app: "claude", providerID: "p", model: "m", requests: 1, ok: 1}
+	_, sums := ccsDaysDue([]ccsDay{d}, ccsState{}, func(time.Time) []sessions.Call { return []sessions.Call{{Error: "rate_limit"}} }, map[string]string{"p": "p"})
+	if len(sums) == 0 {
+		t.Fatal("rollup suppressed")
+	}
+}
