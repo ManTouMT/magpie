@@ -553,7 +553,7 @@
   // made: called once the thread is, after o.done (a composer closed
   // first would tell the page it wasn't sent)
   function startThread(o, text, toAgent, made) {
-    var body = { anchor: o.anchor || null, label: o.label || "", quote: o.quote || "", text: text, version: latest };
+    var body = { anchor: o.anchor || null, label: o.label || "", quote: o.quote || "", text: text, version: shown || latest };
     var go = function () {
       return api("create", Object.assign({ send: !!toAgent, agent: toAgent || "" }, body)).then(function (j) {
         if (o.done) o.done(j, toAgent);
