@@ -119,3 +119,35 @@ func TestRecapOfAnEmptyYear(t *testing.T) {
 		t.Errorf("an empty year's recap: %+v", r)
 	}
 }
+
+func TestRecapChunkRemainders(t *testing.T) {
+	// Each offset puts the first heatmap Monday 0, 1 or 2 days past a full chunk.
+	for _, n := range []int{180, 61, 362} {
+		first := time.Date(2025, 1, 1, 12, 0, 0, 0, time.UTC)
+		from := first.AddDate(0, 0, n)
+		t.Run(from.Format(time.DateOnly), func(t *testing.T) {
+			h := t.TempDir()
+			t.Setenv("HOME", h)
+			t.Setenv("USERPROFILE", h)
+			t.Setenv("XDG_CONFIG_HOME", filepath.Join(h, ".config"))
+			old := usage.Clock
+			t.Cleanup(func() { usage.Clock = old })
+
+			usage.Clock = func() time.Time { return from.AddDate(0, 0, 364) }
+			start := from.AddDate(0, 0, -1)
+			for day, calls := range []int{3, 2} {
+				for i := range calls {
+					usage.Append(usage.Record{Time: start.AddDate(0, 0, day).Add(time.Duration(i) * time.Hour), Agent: "codex", Provider: "openai", Model: "m", Input: 10, Status: 200})
+				}
+			}
+			r, err := RecapOf(context.Background(), 2025, time.UTC)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := start.Format(time.DateOnly)
+			if r.Days != 2 || r.From != want || r.Busiest == nil || r.Busiest.Date != want || r.Busiest.Calls != 3 || r.Busiest.Tokens != 30 {
+				t.Fatalf("from %q, days %d, busiest %+v; want two days starting %s with 3 calls", r.From, r.Days, r.Busiest, want)
+			}
+		})
+	}
+}

@@ -110,7 +110,7 @@ func RecapOf(ctx context.Context, year int, zone *time.Location) (Recap, error) 
 		out.Years = append(out.Years, year)
 	}
 	// the days the heatmap doesn't reach, a range of 60 days at most at a
-	// time: each point of its series is a day
+	// time. A single day comes back as consecutive hourly points.
 	if from := first.Format(time.DateOnly); h.From > from {
 		var early []usage.Day
 		end, _ := time.ParseInLocation(time.DateOnly, h.From, zone)
@@ -135,7 +135,15 @@ func RecapOf(ctx context.Context, year int, zone *time.Location) (Recap, error) 
 				if pt.Calls == 0 {
 					continue
 				}
-				early = append(early, usage.Day{Date: pt.Time.In(zone).Format(time.DateOnly), Calls: pt.Calls, Tokens: pt.AllTokens(), Cost: pt.Cost, Unpriced: pt.Unpriced})
+				date := pt.Time.In(zone).Format(time.DateOnly)
+				if len(early) == 0 || early[len(early)-1].Date != date {
+					early = append(early, usage.Day{Date: date})
+				}
+				d := &early[len(early)-1]
+				d.Calls += pt.Calls
+				d.Tokens += pt.AllTokens()
+				d.Cost += pt.Cost
+				d.Unpriced += pt.Unpriced
 			}
 		}
 		days = append(early, days...)
