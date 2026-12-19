@@ -119,3 +119,64 @@ func TestRecapOfAnEmptyYear(t *testing.T) {
 		t.Errorf("an empty year's recap: %+v", r)
 	}
 }
+
+func TestRecapCacheRanking(t *testing.T) {
+	h := t.TempDir()
+	t.Setenv("HOME", h)
+	t.Setenv("USERPROFILE", h)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(h, ".config"))
+	old := usage.Clock
+	t.Cleanup(func() { usage.Clock = old })
+
+	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+	usage.Clock = func() time.Time { return now }
+	for i, id := range []string{"m1", "m2", "m3", "m4", "m5", "m6"} {
+		cache := 10000
+		if id == "m6" {
+			cache = 0
+		}
+		usage.Append(usage.Record{Time: now.Add(time.Duration(i-10) * time.Hour), Agent: id, Provider: id, Model: id, Input: 100 * (i + 1), Output: 10, CacheRead: cache, Status: 200})
+	}
+	check := func(r Recap, err error, want []string) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for group, shares := range map[string][]Share{"models": r.Models, "agents": r.Agents, "providers": r.Providers} {
+			var got []string
+			for _, s := range shares {
+				got = append(got, s.ID)
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("%s: got %v want %v", group, got, want)
+			}
+		}
+	}
+	r, err := RecapOf(context.Background(), 0, time.UTC)
+	check(r, err, []string{"m6", "m5", "m4", "m3", "m2"})
+	r, err = RecapWithCache(context.Background(), 0, time.UTC, true)
+	check(r, err, []string{"m5", "m4", "m3", "m2", "m1"})
+}
+
+func TestRecapCacheModelIcon(t *testing.T) {
+	h := t.TempDir()
+	t.Setenv("HOME", h)
+	t.Setenv("USERPROFILE", h)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(h, ".config"))
+	old := usage.Clock
+	t.Cleanup(func() { usage.Clock = old })
+
+	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+	usage.Clock = func() time.Time { return now }
+	usage.Append(usage.Record{Time: now.Add(-time.Hour), Agent: "codex", Provider: "deepseek", Model: "m", Input: 100, CacheWrite: 500, Status: 200})
+	usage.Append(usage.Record{Time: now.Add(-2 * time.Hour), Agent: "codex", Provider: "openai", Model: "m", Input: 200, Status: 200})
+	for cache, want := range map[bool]string{false: "openai", true: "deepseek"} {
+		r, err := RecapWithCache(context.Background(), 0, time.UTC, cache)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(r.Models) != 1 || len(r.Providers) != 2 || r.Providers[0].ID != want || r.Models[0].Icon != r.Providers[0].Icon || r.Models[0].Icon == "" {
+			t.Errorf("cache=%v models %+v providers %+v", cache, r.Models, r.Providers)
+		}
+	}
+}

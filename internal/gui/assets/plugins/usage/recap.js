@@ -19,7 +19,7 @@
     const d = new Date();
     return d.getMonth() === 0 ? d.getFullYear() - 1 : d.getFullYear();
   };
-  const read = (year) => api("usage/recap?year=" + year + usageZoneQ());
+  const read = (year, cache) => api("usage/recap?year=" + year + "&cache=" + Number(cache) + usageZoneQ());
 
   // a list's rows as the Overview's: a logo, the name and its calls, its
   // share of the year's tokens, the tokens, the cost
@@ -52,7 +52,8 @@
         b.type = "button";
         b.onclick = (e) => {
           e.stopPropagation();
-          if (y !== rc.year) open(y, b);
+          if (y === rc.year) reqId++;
+          else return open(y, b, ed);
         };
         seg.append(b);
       }
@@ -93,7 +94,10 @@
     }
     const bar = el("div", "bar");
     const ok = el("button", "text primary", t("Close"));
-    ok.onclick = cancelAsk;
+    ok.onclick = (e) => {
+      reqId++;
+      cancelAsk(e);
+    };
     bar.append(el("span", "grow"), ok);
     ed.append(bar);
     confirmAsk = ed;
@@ -118,24 +122,41 @@
     if (lists.length && es.some((e) => Math.abs(e.contentRect.width - (e.target.usW || 0)) > 0.5)) lineUpBars([[...lists[0].parentElement.querySelectorAll(":scope > .list")]]);
   });
 
-  let asking = null;
-  // first: opened from the Overview, not a year picked in the sheet
-  async function open(year, from, first) {
-    if (asking) return;
-    asking = from || null;
+  let reqId = 0;
+  // A year switch belongs to the current sheet. Escape and backdrop
+  // dismissal clear confirmAsk even before the close animation ends.
+  async function open(year, from, owner) {
+    const id = ++reqId;
+    const current = () => id === reqId && (!owner || confirmAsk === owner);
     from?.classList.add("busy");
     try {
-      let rc = await read(year);
-      // January's look back at a year with no call is this year's
-      if (first && !rc.calls && rc.years?.[0] > rc.year) rc = await read(rc.years[0]);
-      sheet(rc);
+      while (current()) {
+        const cache = usageWithCache;
+        let rc;
+        try {
+          rc = await read(year, cache);
+          if (!current()) return;
+          if (cache !== usageWithCache) continue;
+          // Only the initial January lookback can fall back to this year.
+          if (!owner && !rc.calls && rc.years?.[0] > rc.year) {
+            rc = await read(rc.years[0], cache);
+            if (!current()) return;
+            if (cache !== usageWithCache) continue;
+          }
+        } catch (e) {
+          if (!current()) return;
+          if (cache !== usageWithCache) continue;
+          throw e;
+        }
+        sheet(rc);
+        return;
+      }
     } catch (e) {
       status(e.message, "err");
     } finally {
       from?.classList.remove("busy");
-      asking = null;
     }
   }
 
-  window.usageRecap = { open: (b) => open(yearNow(), b, true), yearNow };
+  window.usageRecap = { open: (b) => open(yearNow(), b), yearNow };
 })();

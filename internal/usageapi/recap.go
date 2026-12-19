@@ -11,6 +11,7 @@ package usageapi
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -51,6 +52,11 @@ const recapChunk = 60
 // reported), its days in zone (nil this computer's). A year after this one
 // is this one.
 func RecapOf(ctx context.Context, year int, zone *time.Location) (Recap, error) {
+	return RecapWithCache(ctx, year, zone, false)
+}
+
+// RecapWithCache ranks by input and output, optionally including cache reads and writes.
+func RecapWithCache(ctx context.Context, year int, zone *time.Location, withCache bool) (Recap, error) {
 	if zone == nil {
 		zone = usage.Zone("")
 	}
@@ -75,6 +81,20 @@ func RecapOf(ctx context.Context, year int, zone *time.Location) (Recap, error) 
 		return Recap{}, err
 	}
 	out.Totals = l.Totals
+	// The ledger already ranks by all tokens. Keep its calls and ID tie-breaks.
+	if !withCache {
+		for _, key := range []string{"model", "agent", "provider", "modelAt"} {
+			slices.SortFunc(l.By[key], func(a, b Share) int {
+				if diff := (b.Input + b.Output) - (a.Input + a.Output); diff != 0 {
+					return diff
+				}
+				if a.Calls != b.Calls {
+					return b.Calls - a.Calls
+				}
+				return strings.Compare(a.ID, b.ID)
+			})
+		}
+	}
 	top := func(s []Share) []Share { return append([]Share{}, s[:min(len(s), RecapTop)]...) }
 	out.Models, out.Agents, out.Providers = top(l.By["model"]), top(l.By["agent"]), top(l.By["provider"])
 	// a model's logo is its provider's, as the Overview shows it: the one

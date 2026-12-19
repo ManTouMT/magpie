@@ -325,7 +325,7 @@ func usageRoutes(mux *http.ServeMux, w Windows) {
 	// every call the page counts, read on this computer and sent nowhere
 	mux.HandleFunc("GET /api/usage/recap", coldTurn(func(rw http.ResponseWriter, r *http.Request) {
 		year, _ := strconv.Atoi(r.URL.Query().Get("year"))
-		rc, err := usageapi.RecapOf(r.Context(), year, usageapi.ZoneOf(r))
+		rc, err := usageapi.RecapWithCache(r.Context(), year, usageapi.ZoneOf(r), r.URL.Query().Get("cache") == "1")
 		if usageUnread(rw, err) {
 			return
 		}
