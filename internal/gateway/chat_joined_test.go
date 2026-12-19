@@ -132,3 +132,58 @@ func TestJoinedMessagesApartInParts(t *testing.T) {
 		t.Fatalf("parts = %#v", c)
 	}
 }
+
+func TestChatMergedUserBreak(t *testing.T) {
+	text := func(s string) any { return map[string]string{"type": "input_text", "text": s} }
+	user := func(parts ...any) any { return map[string]any{"type": "message", "role": "user", "content": parts} }
+	first := user(text("FIRST"))
+	empty, next := text(""), text("NEXT")
+	pdf := map[string]string{"type": "input_file", "file_data": "data:application/pdf;base64,JVBERg=="}
+	image := map[string]string{"type": "input_image", "image_url": "data:image/png;base64,iVBORw0KGgo="}
+	for _, tc := range []struct {
+		name      string
+		input     []any
+		want      string
+		wantEmpty bool
+	}{
+		{"ordinary", []any{first, user(next)}, "FIRST\n\nNEXT", false},
+		{"empty", []any{first, user(empty, next)}, "FIRST\n\nNEXT", false},
+		{"several empty", []any{first, user(empty, empty, next)}, "FIRST\n\nNEXT", false},
+		{"fallback", []any{first, user(pdf, next)}, "FIRST\n\n[attachment application/pdf]NEXT", false},
+		{"one message", []any{user(text("FIRST"), next)}, "FIRSTNEXT", false},
+		{"empty only", []any{user(empty)}, "", true},
+		{"image", []any{first, user(empty, image, next)}, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body, err := json.Marshal(map[string]any{"model": "m", "input": tc.input})
+			if err != nil {
+				t.Fatal(err)
+			}
+			r, err := parseResponses(body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var out struct {
+				Messages []struct{ Content json.RawMessage }
+			}
+			if err := json.Unmarshal(buildChat(r, "m", "", false), &out); err != nil {
+				t.Fatal(err)
+			}
+			if len(out.Messages) != 1 {
+				t.Fatalf("messages = %d, want 1", len(out.Messages))
+			}
+			content := out.Messages[0].Content
+			if tc.want != "" || tc.wantEmpty {
+				var got string
+				if json.Unmarshal(content, &got) != nil || got != tc.want {
+					t.Fatalf("content = %s, want %q", content, tc.want)
+				}
+				return
+			}
+			var parts []map[string]any
+			if json.Unmarshal(content, &parts) != nil || len(parts) != 3 || parts[0]["text"] != "FIRST" || parts[1]["type"] != "image_url" || parts[2]["text"] != "NEXT" {
+				t.Fatalf("unexpected image parts: %s", content)
+			}
+		})
+	}
+}
