@@ -12,6 +12,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/tidwall/gjson"
+
 	"github.com/yetone/magpie/internal/access"
 	"github.com/yetone/magpie/internal/provider"
 )
@@ -505,5 +507,66 @@ func TestInteractionsRequestShapes(t *testing.T) {
 	}
 	if _, err := ixGeminiBody(ixRequest{Input: json.RawMessage(`"hi"`), Tools: []json.RawMessage{json.RawMessage(`{"type":"computer_use"}`)}}); err == nil || !strings.Contains(err.Error(), "computer_use") {
 		t.Errorf("a tool magpie can't serve: %v", err)
+	}
+}
+
+func TestInteractionsArgumentNumbers(t *testing.T) {
+	const args = `{"id":9007199254740993,"nested":{"values":[9007199254740991,9007199254740992,-9007199254740993,1.20e+3]}}`
+	for _, stream := range []bool{false, true} {
+		w := httptest.NewRecorder()
+		x := ixWriter{w: w, stream: stream, open: -1, buf: []byte(`{"candidates":[{"content":{"parts":[{"functionCall":{"name":"lookup","args":` + args + `}}]}}]}`)}
+		x.finish()
+		got := gjson.Get(w.Body.String(), "steps.0.arguments").Raw
+		if stream {
+			got = ""
+			for _, ev := range ixEvents(t, w.Body.String()) {
+				if ev.name == "step.delta" {
+					got = ev.data["delta"].(map[string]any)["arguments"].(string)
+				}
+			}
+		}
+		if got != args {
+			t.Errorf("stream=%v args=%s", stream, got)
+		}
+	}
+	for _, a := range []string{args, fmt.Sprintf("%q", args)} {
+		call := `{"type":"function_call","name":"lookup","arguments":` + a + `}`
+		for _, input := range []string{call, "[" + call + "]"} {
+			c, err := ixContents([]byte(input))
+			b, _ := json.Marshal(c)
+			if err != nil || gjson.GetBytes(b, "0.parts.0.functionCall.args").Raw != args {
+				t.Errorf("input=%s contents=%s err=%v", input, b, err)
+			}
+		}
+	}
+}
+
+func TestInteractionsArgumentObjects(t *testing.T) {
+	const spaced = " \t{\"id\": 9007199254740993, \"n\": 1.20e+3}\n"
+	for _, raw := range []string{"null", "[]", "123", "{", "{} {}", "{}junk", `"null"`, spaced} {
+		want, wire := "{}", "{}"
+		if raw == spaced {
+			want, wire = `{"id":9007199254740993,"n":1.20e+3}`, raw
+		}
+		w := httptest.NewRecorder()
+		x := ixWriter{w: w, stream: true, steps: []map[string]any{{}}}
+		x.delta(map[string]any{"type": "arguments_delta", "arguments": raw})
+		b, _ := json.Marshal(x.steps[0]["arguments"])
+		events := ixEvents(t, w.Body.String())
+		if string(b) != want || len(events) != 1 || events[0].data["delta"].(map[string]any)["arguments"] != wire {
+			t.Errorf("raw=%q step=%s stream=%s", raw, b, w.Body.String())
+		}
+		inputs := []any{raw}
+		var value any
+		if ixDecode([]byte(raw), &value) == nil {
+			inputs = append(inputs, value)
+		}
+		for _, input := range inputs {
+			part, _, err := ixBlock("call", map[string]any{"type": "function_call", "name": "lookup", "arguments": input})
+			b, _ := json.Marshal(part)
+			if err != nil || gjson.GetBytes(b, "functionCall.args").Raw != want {
+				t.Errorf("input=%#v part=%s err=%v", input, b, err)
+			}
+		}
 	}
 }

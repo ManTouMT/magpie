@@ -423,6 +423,37 @@ func ixSystem(raw json.RawMessage) (string, error) {
 	return strings.Join(texts, "\n\n"), nil
 }
 
+// ixDecode keeps number literals intact in function arguments, including
+// calls replayed as input. Like json.Unmarshal it accepts only one value.
+func ixDecode(raw []byte, dst any) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(dst); err != nil {
+		return err
+	}
+	if len(bytes.Trim(raw[dec.InputOffset():], " \t\r\n")) != 0 {
+		return errors.New("unexpected trailing data")
+	}
+	return nil
+}
+
+// ixArguments accepts an object or its JSON text. The bool distinguishes
+// valid text (which a delta can forward verbatim) from the fallback.
+func ixArguments(v any) (map[string]any, bool) {
+	switch a := v.(type) {
+	case map[string]any:
+		if a != nil {
+			return a, true
+		}
+	case string:
+		var args map[string]any
+		if ixDecode([]byte(a), &args) == nil && args != nil {
+			return args, true
+		}
+	}
+	return map[string]any{}, false
+}
+
 // ixContents is an Interactions input as Gemini contents: a string, one
 // turn's content, or the conversation as steps (user_input, model_output,
 // thought, function_call, function_result) or as turns with a role.
@@ -439,11 +470,11 @@ func ixContents(raw json.RawMessage) ([]map[string]any, error) {
 	var items []map[string]any
 	if raw[0] == '{' {
 		var one map[string]any
-		if err := json.Unmarshal(raw, &one); err != nil {
+		if err := ixDecode(raw, &one); err != nil {
 			return nil, fmt.Errorf("input: %v", err)
 		}
 		items = []map[string]any{one}
-	} else if err := json.Unmarshal(raw, &items); err != nil {
+	} else if err := ixDecode(raw, &items); err != nil {
 		return nil, fmt.Errorf("input: %v", err)
 	}
 	var out []map[string]any
@@ -611,21 +642,8 @@ func ixBlock(where string, b map[string]any) (map[string]any, string, error) {
 		if id := str("id"); id != "" {
 			fc["id"] = id
 		}
-		switch a := b["arguments"].(type) {
-		case nil:
-			fc["args"] = map[string]any{}
-		case string:
-			// arguments as JSON text, as a streamed call gives them
-			var m map[string]any
-			if strings.TrimSpace(a) == "" {
-				m = map[string]any{}
-			} else if err := json.Unmarshal([]byte(a), &m); err != nil {
-				return nil, "", fmt.Errorf("%s: arguments: %v", where, err)
-			}
-			fc["args"] = m
-		default:
-			fc["args"] = a
-		}
+		args, _ := ixArguments(b["arguments"])
+		fc["args"] = args
 		p := map[string]any{"functionCall": fc}
 		if sig := str("signature"); sig != "" {
 			p["thoughtSignature"] = sig
@@ -986,9 +1004,10 @@ func (x *ixWriter) delta(d map[string]any) {
 	case "thought_signature":
 		s["signature"] = d["signature"]
 	case "arguments_delta":
-		var args map[string]any
-		if json.Unmarshal([]byte(d["arguments"].(string)), &args) != nil || args == nil {
-			args = map[string]any{}
+		raw, _ := d["arguments"].(string)
+		args, valid := ixArguments(raw)
+		if !valid {
+			d["arguments"] = "{}"
 		}
 		s["arguments"] = args
 	}
