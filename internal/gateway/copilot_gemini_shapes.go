@@ -3,6 +3,7 @@ package gateway
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"reflect"
 	"slices"
 	"sort"
@@ -452,13 +453,37 @@ func derefLocal(top map[string]any, ref string) map[string]any {
 	return out
 }
 
+// A schema type is a name or an unordered set of names. Never compare
+// two JSON interface values directly: either may hold a slice or map.
+func sameSchemaTypes(a, b any) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	names := func(v any) map[string]bool {
+		if name, ok := v.(string); ok {
+			return map[string]bool{name: true}
+		}
+		list := asList(v)
+		if len(list) == 0 || !allStrings(list) {
+			return nil
+		}
+		set := make(map[string]bool, len(list))
+		for _, item := range list {
+			set[item.(string)] = true
+		}
+		return set
+	}
+	left := names(a)
+	return left != nil && maps.Equal(left, names(b))
+}
+
 // joinEnums is the property two branches both name: when both are string
 // enums, one with the values of each (a discriminator's "project" and
 // "none"); a branch without an enum takes any value, so the enum goes.
 func joinEnums(a, b any) any {
 	am, _ := a.(map[string]any)
 	bm, _ := b.(map[string]any)
-	if am == nil || bm == nil || am["type"] != bm["type"] {
+	if am == nil || bm == nil || !sameSchemaTypes(am["type"], bm["type"]) {
 		return a
 	}
 	ae, bem := asList(am["enum"]), asList(bm["enum"])

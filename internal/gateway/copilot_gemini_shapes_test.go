@@ -226,3 +226,28 @@ func TestMergeUnionKeepsSiblingProperties(t *testing.T) {
 		t.Fatalf("nullable opt missing properties: %#v", inner)
 	}
 }
+
+func TestJoinEnumsTypeSets(t *testing.T) {
+	for _, tc := range []struct{ name, other, want string }{
+		{"same", `["string","null"]`, `["a",null,"b"]`},
+		{"reversed", `["null","string"]`, `["a",null,"b"]`},
+		{"different", `["integer","null"]`, `["a",null]`},
+		{"invalid", `[{}]`, `["a",null]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var s map[string]any
+			if err := json.Unmarshal([]byte(`{"anyOf":[
+				{"properties":{"city":{},"kind":{"type":["string","null"],"enum":["a",null]}}},
+				{"properties":{"zip":{},"kind":{"type":`+tc.other+`,"enum":[null,"b","b"]}}}
+			]}`), &s); err != nil {
+				t.Fatal(err)
+			}
+			shapeForGemini(s, false, s)
+			props := s["properties"].(map[string]any)
+			got, err := json.Marshal(props["kind"].(map[string]any)["enum"])
+			if err != nil || string(got) != tc.want || props["city"] == nil || props["zip"] == nil {
+				t.Fatalf("got %v, want city, zip and kind enum %s", props, tc.want)
+			}
+		})
+	}
+}
