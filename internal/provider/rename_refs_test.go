@@ -1,10 +1,12 @@
 package provider
 
 import (
+	"fmt"
 	"maps"
 	"os"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/yetone/magpie/internal/settings"
@@ -164,6 +166,9 @@ func TestHealRenamedMovesWhatARenameLeft(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := settings.Load()
+	if fg, _, ok := FindGroup("group/first"); !ok || fg.First != "member:nvidia/z-ai/glm-5.3" {
+		t.Errorf("group first = %q", fg.First)
+	}
 	if w := got.TrayWindows["relay5"]; !slices.Equal(w, []string{"7d"}) {
 		t.Errorf("the new id's own windows were written over: %v", w)
 	}
@@ -193,12 +198,19 @@ func TestFoldMovesProviderRefs(t *testing.T) {
 	saveAll(t, nvidiaCopy("nvidia", "NVIDIA #001", "nvapi-1"), nvidiaCopy("nvidia-2", "NVIDIA #002", "nvapi-2"))
 	s := settings.Load()
 	s.Vision = "nvidia-2/z-ai/glm-5.3"
+	s.GroupDraft = "nvidia-2/z-ai/glm-5.3"
 	s.DisabledModels = []string{"nvidia-2/deepseek-ai/deepseek-v4"}
 	s.TrayUsages = []string{"nvidia-2", "nvidia"}
 	// the copy's group on the Providers page is left: the one kept is in a
 	// group of its own already, and a provider is in one at most (#7230)
 	s.ProviderGroups = []settings.ProviderGroup{{ID: "a", Name: "A", Members: []string{"nvidia"}}, {ID: "b", Name: "B", Members: []string{"x", "nvidia-2"}}}
 	if err := settings.Save(s); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveGroup(Group{ID: "first", Name: "First", Members: []string{"nvidia-2/z-ai/glm-5.3", "nvidia/z-ai/glm-5.3"}, First: "nvidia-2/acc1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := FirstInGroup("first", "member:nvidia-2/z-ai/glm-5.3"); err != nil {
 		t.Fatal(err)
 	}
 	if n, err := FoldCopies(); err != nil || n != 1 {
@@ -219,5 +231,47 @@ func TestFoldMovesProviderRefs(t *testing.T) {
 	}
 	if want := [][2]string{{"nvidia-2", "nvidia"}}; !slices.Equal(*told, want) {
 		t.Errorf("hooks told %v, want %v", *told, want)
+	}
+}
+
+func TestRenameRewritesGroupFirstPins(t *testing.T) {
+	isolate(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	for _, id := range []string{"old", "other"} {
+		if err := Save(Provider{ID: id, Name: id, Key: "k", Chat: "http://127.0.0.1:1/v1", Models: []string{"gpt-5"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, first := range []string{"old/acc1", "member:old/gpt-5", "member:old/gpt-5:high"} {
+		g := Group{ID: fmt.Sprintf("g%d", i), Name: "G", Members: []string{"old/gpt-5", "other/gpt-5"}, First: first}
+		if err := SaveGroup(g); err != nil {
+			t.Fatal(err)
+		}
+		if err := FirstInGroup(g.ID, first); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := Rename("old", "new"); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"g0", "g1", "g2"} {
+		g, _, ok := FindGroup("group/" + id)
+		if !ok {
+			t.Fatal(id)
+		}
+		if strings.Contains(g.First, "old/") {
+			t.Errorf("%s remained %q", id, g.First)
+		}
+	}
+	g, _, _ := FindGroup("group/g1")
+	if g.First != "member:new/gpt-5" {
+		t.Errorf("member first %q", g.First)
+	}
+	g, _, _ = FindGroup("group/g2")
+	if g.First != "member:new/gpt-5:high" {
+		t.Errorf("effort first %q", g.First)
 	}
 }

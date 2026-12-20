@@ -173,7 +173,32 @@ func mapModelRefs(f *file, to func(string) string) {
 		g.MapClassifiers(to)
 		g.Pick = to(g.Pick)
 		g.Review = to(g.Review)
+		g.First = renamedFirst(g.First, to)
 	}
+}
+
+// renamedFirst rewrites a routing group's pinned account or folded member.
+func renamedFirst(first string, fn func(string) string) string {
+	if first == "" {
+		return ""
+	}
+	if p, m, effort, ok := FirstMember(first); ok {
+		ref := p + "/" + m
+		r := fn(ref)
+		if r == ref {
+			return first
+		}
+		if _, _, ok := strings.Cut(r, "/"); ok {
+			return FirstMemberPrefix + WithMemberEffort(r, effort)
+		}
+		return first
+	}
+	id, rest, ok := strings.Cut(first, "/")
+	if !ok {
+		return first
+	}
+	r := fn(id + "/" + rest)
+	return r
 }
 
 // renamedRef is a model id ("provider/model", "magpie/provider/model")
