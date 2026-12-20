@@ -69,9 +69,26 @@ export function areaOf(subject) {
   if (!m) return OTHER;
   let generic = OTHER;
   // a part's own name first, then its scopes: "perf(gateway)" is Routing
-  const names = (part) => [part.replace(/\([^)]*\)/g, ""), ...[...part.matchAll(/\(([^)]*)\)/g)].map((x) => x[1])]
-    .map((n) => n.trim().toLowerCase().replace(/\s+tests?$/, ""));
-  for (const part of m[1].split(/[,/]| and /)) {
+  const names = (part) => {
+    const out = [part.replace(/\([^)]*\)/g, "")];
+    for (const x of part.matchAll(/\(([^)]*)\)/g)) out.push(...x[1].split(/[,/]| and /));
+    return out.map((n) => n.trim().toLowerCase().replace(/\s+tests?$/, ""));
+  };
+  // Split only at top level so conventional scopes stay intact.
+  const parts = [];
+  let depth = 0, start = 0;
+  for (let i = 0; i < m[1].length; i++) {
+    const ch = m[1][i];
+    if (ch === "(") depth++;
+    else if (ch === ")" && depth) depth--;
+    if (!depth && (ch === "," || ch === "/" || (m[1].slice(i, i + 5) === " and "))) {
+      parts.push(m[1].slice(start, i));
+      i += ch === " " ? 4 : 0;
+      start = i + 1;
+    }
+  }
+  parts.push(m[1].slice(start));
+  for (const part of parts) {
     for (const name of names(part)) {
       const i = BY_PREFIX.get(name);
       if (i === undefined) continue;

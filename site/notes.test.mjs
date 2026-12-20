@@ -37,6 +37,10 @@ test("notes: a subject's area is the first one its prefix names", () => {
     ["quotas: each card names its account's pin, so a client finds a model's allowance (#9883)", "Providers"],
   ];
   for (const [s, want] of cases) assert.equal(area(s), want, s);
+  assert.equal(area("fix(gateway, provider): retry routing failure"), "Routing");
+  assert.equal(area("feat(providers/gui): refresh provider page"), "Providers");
+  assert.equal(area("refactor(usage and sessions): simplify history"), "Usage");
+  assert.equal(area("fix(unknown, library): update helper"), "Library");
 });
 
 test("notes: a GUI-wide prefix is read by the subject's words, else Interface", () => {
