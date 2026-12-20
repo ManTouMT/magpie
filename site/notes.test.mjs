@@ -77,6 +77,14 @@ test("notes: an entry takes the area most of its commits name, the more importan
   }
 });
 
+test("notes: unrecognized commits do not outvote named areas", () => {
+  const subjects = ["gateway: retry routing", "chore: tidy files", "miscellaneous commit"];
+  const answer = '{"entries":[{"kind":"fix","commits":[1,2,3],"text":"x"}]}'
+  assert.equal(AREAS[entries(answer, subjects)[0].area].key, "Routing");
+  const onlyOther = '{"entries":[{"kind":"fix","commits":[2,3],"text":"x"}]}'
+  assert.equal(AREAS[entries(onlyOther, subjects)[0].area].key, "Other");
+});
+
 test("notes: render puts kinds and areas in their order, the model's order kept inside an area", () => {
   const list = [
     { kind: "fix", area: A("Other"), text: "f-other" },

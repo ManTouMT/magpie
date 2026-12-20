@@ -132,7 +132,10 @@ export function entries(answer, subjects) {
     const count = new Array(AREAS.length).fill(0);
     for (const n of new Set(Array.isArray(e.commits) ? e.commits : [e.commits])) {
       const i = Number(n);
-      if (Number.isInteger(i) && i >= 1 && i <= subjects.length) count[areaOf(subjects[i - 1])]++;
+      if (Number.isInteger(i) && i >= 1 && i <= subjects.length) {
+        const a = areaOf(subjects[i - 1]);
+        if (a !== OTHER) count[a]++;
+      }
     }
     let area = OTHER;
     count.forEach((c, i) => { if (c > count[area] || (c && c === count[area] && i < area)) area = i; });
