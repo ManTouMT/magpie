@@ -593,3 +593,28 @@ func sjsonSet(doc, key string, v any) (string, error) {
 	b, err := json.Marshal(m)
 	return string(b), err
 }
+
+func TestPrevStoreOversizedReplacesExisting(t *testing.T) {
+	s := newPrevStore(100, time.Hour)
+	k := prevKey{scope: "a", id: "c1"}
+	s.put(&prevTurn{key: k, items: []json.RawMessage{json.RawMessage(`"a"`)}, own: 10})
+	s.put(&prevTurn{key: k, items: []json.RawMessage{json.RawMessage(`"b"`)}, own: 60})
+	if _, ok := s.get(k); ok {
+		t.Fatal("oversized collision must be tombstoned")
+	}
+	s.put(&prevTurn{key: k, items: []json.RawMessage{json.RawMessage(`"c"`)}, own: 10})
+	if _, ok := s.get(k); ok {
+		t.Fatal("tombstone must remain")
+	}
+}
+
+func TestPrevStoreOversizedContinuationEvicts(t *testing.T) {
+	s := newPrevStore(100, time.Hour)
+	k := prevKey{scope: "a", id: "c1"}
+	first := &prevTurn{key: k, items: []json.RawMessage{json.RawMessage(`"a"`)}, own: 10}
+	s.put(first)
+	s.put(&prevTurn{key: k, items: []json.RawMessage{json.RawMessage(`"a"`), json.RawMessage(`"b"`)}, own: 60})
+	if _, ok := s.get(k); ok {
+		t.Fatal("oversized continuation must evict old turn")
+	}
+}
