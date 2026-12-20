@@ -758,10 +758,12 @@ func appendDecodedUnicode(b []byte) []byte {
 		if b[i] == '\\' && i+6 <= len(b) && b[i+1] == 'u' {
 			if r1, ok := hex4(b[i+2 : i+6]); ok {
 				i += 6
-				if utf16.IsSurrogate(r1) && i+6 <= len(b) && b[i] == '\\' && b[i+1] == 'u' {
+				if r1 >= 0xD800 && r1 <= 0xDBFF && i+6 <= len(b) && b[i] == '\\' && b[i+1] == 'u' {
 					if r2, ok := hex4(b[i+2 : i+6]); ok {
-						r1 = utf16.DecodeRune(r1, r2)
-						i += 6
+						if r2 >= 0xDC00 && r2 <= 0xDFFF {
+							r1 = utf16.DecodeRune(r1, r2)
+							i += 6
+						}
 					}
 				}
 				out = utf8.AppendRune(out, r1)

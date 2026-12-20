@@ -439,3 +439,23 @@ func TestModelCoolingDownRestsTheModelOnly(t *testing.T) {
 		t.Fatalf("an account-level cool-down rested %+v, want the key", r)
 	}
 }
+
+func TestAppendDecodedUnicodeLoneSurrogatePreservesNextEscape(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{`\uD83D\u7528\u91CF`, "�用量"},
+		{`\uDC00\uD83D\uDE00`, "�😀"},
+		{`\uD83D\uDE00`, "😀"},
+	} {
+		if got := string(appendDecodedUnicode([]byte(tc.in))); got != tc.in+"\n"+tc.want {
+			t.Errorf("%s => %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestFailureOversizedLoneSurrogateBeforeChineseKeyword(t *testing.T) {
+	body := []byte(`{"error":"\\uD83D\\u4f59\\u989d\\u4e0d\\u8db3 / \\uD83D\\u7528\\u91cf"}`)
+	body = append(bytes.Repeat([]byte("x"), errScanCap+1), body...)
+	if got := failure(http.StatusTooManyRequests, body); got != failRate {
+		t.Fatalf("failure = %q, want %q", got, failRate)
+	}
+}
